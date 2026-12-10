@@ -28,7 +28,14 @@ document.addEventListener('DOMContentLoaded', () => {
   const spotlightPlayerWrapper = document.getElementById('spotlight-player-wrapper');
   const spotlightVideo = document.getElementById('spotlight-video');
   const spotlightStreamerName = document.getElementById('spotlight-streamer-name');
+  const spotlightQualityBadge = document.getElementById('spotlight-quality-badge');
   const spotlightAudioIndicator = document.getElementById('spotlight-audio-indicator');
+  const spotlightStatusOverlay = document.getElementById('spotlight-status-overlay');
+  const spotlightStatusSpinner = document.getElementById('spotlight-status-spinner');
+  const spotlightStatusIcon = document.getElementById('spotlight-status-icon');
+  const spotlightStatusTitle = document.getElementById('spotlight-status-title');
+  const spotlightStatusDesc = document.getElementById('spotlight-status-desc');
+  const spotlightUnmutePrompt = document.getElementById('spotlight-unmute-prompt');
   
   // Controles de Mídia do Spotlight
   const spotlightControls = document.getElementById('spotlight-controls');
@@ -169,6 +176,12 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const data = await API.login(username, password);
       currentUser = data.user;
+      const remDevice = document.getElementById('remember-device');
+      if (remDevice && remDevice.checked) {
+        localStorage.setItem('stream_literal_saved_user', username);
+      } else {
+        localStorage.removeItem('stream_literal_saved_user');
+      }
       showRoomView();
       connectSocket();
     } catch (err) {
@@ -309,7 +322,8 @@ document.addEventListener('DOMContentLoaded', () => {
       handleStreamAdded,
       handleStreamRemoved,
       handleStreamingStateChanged,
-      showNotice
+      showNotice,
+      handleConnectionStateChanged
     );
 
     // Estado inicial da sala recebido do servidor
@@ -368,6 +382,7 @@ document.addEventListener('DOMContentLoaded', () => {
     activeStreams.set(peerId, { stream, user });
     renderStreamThumbnail(peerId, stream, user);
     updateStreamsEmptyNotice();
+    if (typeof TVMode !== "undefined") TVMode.updateSwitcher();
 
     // Se nenhuma transmissão estiver destacada no momento, destaca esta automaticamente
     if (!pinnedPeerId || !activeStreams.has(pinnedPeerId)) {
@@ -380,10 +395,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function handleStreamRemoved(peerId) {
     activeStreams.delete(peerId);
+    peerConnectionStates.delete(peerId);
 
     const thumbEl = document.getElementById(`thumb-${peerId}`);
     if (thumbEl) thumbEl.remove();
     updateStreamsEmptyNotice();
+    if (typeof TVMode !== "undefined") TVMode.updateSwitcher();
 
     if (pinnedPeerId === peerId) {
       pinnedPeerId = null;
@@ -396,27 +413,180 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  const peerConnectionStates = new Map();
+  let statsMonitorTimer = null;
+
+  function showSpotlightStatus(mode, title, desc) {
+    if (!spotlightStatusOverlay) return;
+    spotlightStatusOverlay.style.display = 'flex';
+    spotlightStatusOverlay.classList.toggle('is-error', mode === 'error');
+    if (spotlightStatusSpinner) spotlightStatusSpinner.style.display = mode === 'loading' ? 'block' : 'none';
+    if (spotlightStatusIcon) {
+      spotlightStatusIcon.style.display = mode === 'error' ? 'block' : 'none';
+      spotlightStatusIcon.textContent = '⚠️';
+    }
+    if (spotlightStatusTitle) spotlightStatusTitle.textContent = title;
+    if (spotlightStatusDesc) spotlightStatusDesc.textContent = desc;
+  }
+
+  function hideSpotlightStatus() {
+    if (spotlightStatusOverlay) {
+      spotlightStatusOverlay.style.display = 'none';
+      spotlightStatusOverlay.classList.remove('is-error');
+    }
+  }
+
+  function handleConnectionStateChanged(peerId, state, detail = {}) {
+    peerConnectionStates.set(peerId, { state, detail });
+    if (peerId !== pinnedPeerId) return;
+
+    const username = detail.user?.username || 'streamer';
+    if (state === 'connecting') {
+      if (!spotlightVideo || spotlightVideo.videoWidth === 0) {
+        showSpotlightStatus('loading', `Conectando a @${username}...`, 'Negociando rota WebRTC (P2P / TURN).');
+      }
+    } else if (state === 'reconnecting') {
+      showSpotlightStatus('loading', `Sinal instável com @${username}...`, 'Tentando restabelecer o vídeo automaticamente.');
+    } else if (state === 'connected' || state === 'receiving') {
+      if (spotlightVideo && spotlightVideo.videoWidth > 0) {
+        hideSpotlightStatus();
+      }
+      if (spotlightVideo && spotlightVideo.paused && spotlightVideo.srcObject) {
+        playSpotlightSafely(spotlightVideo.muted);
+      }
+    } else if (state === 'failed') {
+      const hint = detail.hasTurn
+        ? 'A conexão P2P/TURN falhou. Tente clicar em Reconectar ou verifique sua rede.'
+        : 'Bloqueio de rede (CGNAT/IPv4 sem IPv6). Configure um servidor TURN no host ou ative IPv6 na rede.';
+      showSpotlightStatus('error', `Não foi possível receber vídeo de @${username}`, hint);
+      if (spotlightQualityBadge) spotlightQualityBadge.textContent = 'Sem rota P2P';
+    }
+  }
+
+  function playSpotlightSafely(shouldStayMuted) {
+    if (!spotlightVideo || !spotlightVideo.srcObject) return;
+    const playPromise = spotlightVideo.play();
+    if (playPromise !== undefined) {
+      playPromise.then(() => {
+        if (spotlightUnmutePrompt && !spotlightVideo.muted) {
+          spotlightUnmutePrompt.style.display = 'none';
+        }
+      }).catch((err) => {
+        if (err && err.name === 'AbortError') {
+          return; // Nova atribuição de stream em andamento
+        }
+        if (err && err.name === 'NotAllowedError' && !shouldStayMuted) {
+          // Fallback: inicia o vídeo mutado imediatamente para evitar tela preta por bloqueio de autoplay
+          console.warn('Autoplay com som bloqueado pelo navegador; iniciando mutado com botão de desbloqueio.');
+          spotlightVideo.muted = true;
+          iconVolumeHigh.style.display = 'none';
+          iconVolumeMuted.style.display = 'block';
+          spotlightVideo.play().catch(() => {});
+          if (spotlightUnmutePrompt) spotlightUnmutePrompt.style.display = 'inline-flex';
+          return;
+        }
+        console.warn('Reprodução da tela destacada aguardando:', err?.message || err);
+      });
+    }
+  }
+
+  if (spotlightUnmutePrompt) {
+    spotlightUnmutePrompt.addEventListener('click', () => {
+      const currentVol = parseFloat(spotlightVolumeSlider.value) || 0.8;
+      spotlightVideo.muted = false;
+      spotlightVideo.volume = currentVol;
+      iconVolumeHigh.style.display = 'block';
+      iconVolumeMuted.style.display = 'none';
+      spotlightUnmutePrompt.style.display = 'none';
+      spotlightVideo.play().catch(() => {});
+    });
+  }
+
+  // Esconde overlay de carregamento assim que o primeiro frame real for renderizado
+  spotlightVideo.addEventListener('loadeddata', () => {
+    if (spotlightVideo.videoWidth > 0) hideSpotlightStatus();
+  });
+  spotlightVideo.addEventListener('playing', () => {
+    if (spotlightVideo.videoWidth > 0) hideSpotlightStatus();
+  });
+  spotlightVideo.addEventListener('resize', () => {
+    if (spotlightVideo.videoWidth > 0) hideSpotlightStatus();
+  });
+
+  function startQualityStatsMonitor() {
+    clearInterval(statsMonitorTimer);
+    statsMonitorTimer = setInterval(async () => {
+      if (!pinnedPeerId || !spotlightVideo || !spotlightVideo.srcObject) return;
+
+      const isSelf = pinnedPeerId === socket?.id;
+      const vw = spotlightVideo.videoWidth || 0;
+      const vh = spotlightVideo.videoHeight || 0;
+
+      if (vw > 0 && vh > 0) {
+        hideSpotlightStatus();
+      }
+
+      if (isSelf) {
+        const vt = spotlightVideo.srcObject.getVideoTracks()[0];
+        const st = vt?.getSettings ? vt.getSettings() : {};
+        const w = st.width || vw;
+        const h = st.height || vh;
+        const fps = Math.round(st.frameRate || 0);
+        const label = h ? `${h}p${fps ? ' • ' + fps + ' FPS' : ''}` : 'Transmitindo';
+        if (spotlightQualityBadge) spotlightQualityBadge.textContent = label;
+        return;
+      }
+
+      if (webrtc && typeof webrtc.getReceiveStats === 'function') {
+        const stats = await webrtc.getReceiveStats(pinnedPeerId);
+        if (!stats) return;
+        const w = stats.width || vw;
+        const h = stats.height || vh;
+        if (w > 0 && h > 0) {
+          hideSpotlightStatus();
+          const resLabel = (w === 1920 && h === 1080) ? '1080p'
+            : (w === 1280 && h === 720) ? '720p'
+            : `${w}×${h}`;
+          const fpsPart = stats.fps > 0 ? ` • ${stats.fps} FPS` : '';
+          const routePart = stats.route ? ` • ${stats.route}` : '';
+          const badgeText = `${resLabel}${fpsPart}${routePart}`;
+          if (spotlightQualityBadge) spotlightQualityBadge.textContent = badgeText;
+          const tvQualityEl = document.getElementById('tv-quality-pill');
+          if (tvQualityEl) tvQualityEl.textContent = badgeText;
+        }
+      }
+    }, 2000);
+  }
+
   function pinStream(peerId) {
     const streamData = activeStreams.get(peerId);
     if (!streamData) return;
 
+    const isSameStream = (pinnedPeerId === peerId && spotlightVideo.srcObject === streamData.stream);
     pinnedPeerId = peerId;
     const { stream, user } = streamData;
 
-    spotlightVideo.srcObject = stream;
-    spotlightVideo.playsInline = true;
-    spotlightVideo.autoplay = true;
+    // Evita reatribuir srcObject quando áudio e vídeo chegam em eventos ontrack separados
+    if (!isSameStream) {
+      spotlightVideo.srcObject = stream;
+      spotlightVideo.playsInline = true;
+      spotlightVideo.autoplay = true;
+      if (spotlightUnmutePrompt) spotlightUnmutePrompt.style.display = 'none';
+    }
 
     const isSelf = (peerId === socket?.id);
     const isTransmitting = webrtc && webrtc.isSharingScreen;
+    let shouldStayMuted = false;
 
     if (isSelf) {
+      shouldStayMuted = true;
       spotlightVideo.muted = true;
       spotlightAudioIndicator.innerHTML = '<span class="audio-status-pill">🔇 Sua tela (áudio silenciado para você não ter eco • Transmitindo normalmente)</span>';
       iconVolumeHigh.style.display = 'none';
       iconVolumeMuted.style.display = 'block';
     } else if (isTransmitting) {
       // Proteção contra eco mútuo (Opção A): se você está transmitindo a tela, a stream assistida é silenciada localmente
+      shouldStayMuted = true;
       spotlightVideo.muted = true;
       spotlightAudioIndicator.innerHTML = '<span class="audio-status-pill" title="Silenciado automaticamente para evitar loop de áudio com a sua própria transmissão">🔇 Áudio pausado (você está transmitindo • evita loop de eco)</span>';
       iconVolumeHigh.style.display = 'none';
@@ -429,6 +599,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const currentVol = parseFloat(spotlightVolumeSlider.value);
       if (currentVol === 0) {
+        shouldStayMuted = true;
         spotlightVideo.muted = true;
         iconVolumeHigh.style.display = 'none';
         iconVolumeMuted.style.display = 'block';
@@ -445,14 +616,23 @@ document.addEventListener('DOMContentLoaded', () => {
     spotlightEmpty.style.display = 'none';
     spotlightPlayerWrapper.style.display = 'flex';
 
-    // Dispara a reprodução imediatamente
-    const playPromise = spotlightVideo.play();
-    if (playPromise !== undefined) {
-      playPromise.catch((err) => {
-        console.warn('Reprodução da tela destacada aguardando:', err.message);
-        spotlightVideo.onloadedmetadata = () => spotlightVideo.play().catch(() => {});
-      });
+    if (isSelf || spotlightVideo.videoWidth > 0) {
+      hideSpotlightStatus();
+    } else {
+      const connInfo = peerConnectionStates.get(peerId);
+      if (connInfo && connInfo.state === 'failed') {
+        handleConnectionStateChanged(peerId, 'failed', connInfo.detail);
+      } else {
+        showSpotlightStatus('loading', `Conectando a @${user?.username || 'streamer'}...`, 'Aguardando primeiros quadros de vídeo...');
+      }
     }
+
+    // Dispara a reprodução apenas se for stream nova ou se estiver pausado
+    if (!isSameStream || spotlightVideo.paused) {
+      playSpotlightSafely(shouldStayMuted);
+    }
+
+    startQualityStatsMonitor();
 
     // Atualiza borda de destaque na barra de miniaturas
     document.querySelectorAll('.stream-thumb-card').forEach((el) => {
@@ -463,18 +643,33 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Exibe brevemente os controles ao fixar uma stream
     showControls();
+    if (typeof TVMode !== "undefined") TVMode.onStreamPinned(peerId, user);
   }
 
   function resetSpotlight() {
+    clearInterval(statsMonitorTimer);
+    statsMonitorTimer = null;
     pinnedPeerId = null;
     spotlightVideo.srcObject = null;
+    hideSpotlightStatus();
+    if (spotlightUnmutePrompt) spotlightUnmutePrompt.style.display = 'none';
+    if (spotlightQualityBadge) spotlightQualityBadge.textContent = 'Conectando...';
     spotlightPlayerWrapper.style.display = 'none';
     spotlightEmpty.style.display = 'flex';
+    if (typeof TVMode !== "undefined") TVMode.onResetSpotlight();
   }
 
   function renderStreamThumbnail(peerId, stream, user) {
     const existing = document.getElementById(`thumb-${peerId}`);
-    if (existing) existing.remove();
+    if (existing) {
+      const existingVideo = existing.querySelector('video');
+      if (existingVideo && existingVideo.srcObject === stream) {
+        existing.classList.toggle('active-pin', pinnedPeerId === peerId);
+        if (existingVideo.paused) existingVideo.play().catch(() => {});
+        return;
+      }
+      existing.remove();
+    }
 
     const card = document.createElement('div');
     card.id = `thumb-${peerId}`;
@@ -964,7 +1159,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // VERSÃO DO APP E NOTIFICAÇÃO DO ATUALIZADOR (TAURI)
   // ========================================================
   async function initAppVersion() {
-    let ver = 'v1.0.5';
+    let ver = 'v1.0.6';
     try {
       if (window.__TAURI__ && window.__TAURI__.core) {
         const nativeVer = await window.__TAURI__.core.invoke('get_app_version');
@@ -1050,6 +1245,375 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  
+  // ========================================================
+  // MODO TV (LEANBACK / 10-FOOT UI PARA SMART TVS)
+  // ========================================================
+  const TVMode = {
+    isTV: false,
+    focusedIndex: 0,
+    hudTimer: null,
+
+    init() {
+      const ua = (navigator.userAgent || '').toLowerCase();
+      const isTVUA = /smart[-_]?tv|tizen|web0s|webos|googletv|appletv|android tv|firetv|pov_tv|netcast|viera|bravia|large screen|aftt|aftm|playstation|xbox/i.test(ua);
+      const urlParams = new URLSearchParams(window.location.search);
+      const forceTV = urlParams.has('tv') || urlParams.get('modo') === 'tv';
+      const forceNoTV = urlParams.get('tv') === '0';
+      const savedTV = localStorage.getItem('stream_literal_tv_mode') === 'true';
+
+      if (forceNoTV) {
+        this.setTVMode(false);
+      } else if (forceTV || savedTV || isTVUA || document.documentElement.classList.contains('tv-mode')) {
+        this.setTVMode(true);
+      } else {
+        this.updateButtonsUI();
+      }
+
+      // Preenche usuário salvo
+      const savedUser = localStorage.getItem('stream_literal_saved_user');
+      const userInput = document.getElementById('username');
+      if (savedUser && userInput && !userInput.value) {
+        userInput.value = savedUser;
+      }
+
+      this.setupListeners();
+      console.log('📺 [TVMode] Inicializado com sucesso. Status:', this.isTV ? 'ATIVO' : 'DESATIVADO');
+    },
+
+    setTVMode(active) {
+      this.isTV = active;
+      try {
+        localStorage.setItem('stream_literal_tv_mode', active ? 'true' : 'false');
+      } catch (e) {}
+
+      if (active) {
+        document.documentElement.classList.add('tv-mode');
+        document.body.classList.add('tv-mode');
+        this.showHUD();
+      } else {
+        document.documentElement.classList.remove('tv-mode');
+        document.body.classList.remove('tv-mode', 'tv-hud-visible', 'hide-cursor');
+      }
+
+      this.updateButtonsUI();
+      this.updateSwitcher();
+
+      if (pinnedPeerId && activeStreams.has(pinnedPeerId)) {
+        const streamData = activeStreams.get(pinnedPeerId);
+        this.onStreamPinned(pinnedPeerId, streamData.user);
+      }
+    },
+
+    updateButtonsUI() {
+      const loginText = document.getElementById('tv-mode-login-text');
+      const navText = document.getElementById('tv-mode-nav-text');
+      const btnLoginTV = document.getElementById('btn-toggle-tv-mode-login');
+      const btnNavTV = document.getElementById('btn-toggle-tv-mode');
+
+      if (loginText) loginText.textContent = this.isTV ? 'Modo TV: Ativo ✓' : 'Modo TV';
+      if (navText) navText.textContent = this.isTV ? 'Sair do Modo TV' : 'Modo TV';
+
+      if (btnLoginTV) {
+        btnLoginTV.style.borderColor = this.isTV ? '#6366f1' : '';
+        btnLoginTV.style.background = this.isTV ? 'rgba(99, 102, 241, 0.25)' : '';
+      }
+      if (btnNavTV) {
+        btnNavTV.style.borderColor = this.isTV ? '#6366f1' : '';
+        btnNavTV.style.background = this.isTV ? 'rgba(99, 102, 241, 0.25)' : '';
+      }
+    },
+
+    toggle() {
+      this.setTVMode(!this.isTV);
+      showNotice(
+        this.isTV
+          ? '📺 Modo TV Ativado: Use as setas [ ◄ / ► ] do controle para alternar as transmissões!'
+          : '💻 Modo Desktop Restaurado',
+        'info'
+      );
+    },
+
+    setupListeners() {
+      // Botão na tela de login
+      const btnLoginTV = document.getElementById('btn-toggle-tv-mode-login');
+      if (btnLoginTV) {
+        btnLoginTV.onclick = (e) => {
+          e.preventDefault();
+          this.toggle();
+        };
+      }
+
+      // Botão no menu superior
+      const btnNavTV = document.getElementById('btn-toggle-tv-mode');
+      if (btnNavTV) {
+        btnNavTV.onclick = (e) => {
+          e.preventDefault();
+          this.toggle();
+        };
+      }
+
+      // Botão de sair no banner da TV
+      const btnExitTV = document.getElementById('tv-btn-exit');
+      if (btnExitTV) {
+        btnExitTV.onclick = (e) => {
+          e.preventDefault();
+          this.setTVMode(false);
+        };
+      }
+
+      // Desbloqueio de áudio em Smart TVs
+      const btnUnlockAudio = document.getElementById('tv-btn-unlock-audio');
+      if (btnUnlockAudio) {
+        btnUnlockAudio.onclick = () => this.unlockAudio();
+      }
+
+      // Movimento do mouse ou cursor na TV exibe o HUD
+      window.addEventListener('mousemove', () => {
+        if (this.isTV) this.showHUD();
+      });
+      window.addEventListener('click', () => {
+        if (this.isTV) this.showHUD();
+      });
+
+      // Atalhos de teclado e D-Pad do controle remoto
+      window.addEventListener('keydown', (e) => this.handleKeyDown(e));
+    },
+
+    showHUD() {
+      if (!this.isTV) return;
+      document.body.classList.add('tv-hud-visible');
+      document.body.classList.remove('hide-cursor');
+
+      clearTimeout(this.hudTimer);
+      this.hudTimer = setTimeout(() => {
+        if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+        document.body.classList.remove('tv-hud-visible');
+        document.body.classList.add('hide-cursor');
+      }, 4000);
+    },
+
+    getActivePeersList() {
+      return Array.from(activeStreams.keys());
+    },
+
+    onStreamPinned(peerId, user) {
+      if (!this.isTV) return;
+      const peers = this.getActivePeersList();
+      const idx = peers.indexOf(peerId);
+      const total = peers.length;
+
+      const tvNum = document.getElementById('tv-channel-num');
+      const tvName = document.getElementById('tv-streamer-name');
+      const tvAudio = document.getElementById('tv-audio-pill');
+
+      if (tvNum) tvNum.textContent = 'CANAL ' + (idx >= 0 ? idx + 1 : 1) + '/' + (total || 1);
+      if (tvName) tvName.textContent = '@' + (user?.username || 'streamer');
+      
+      const streamData = activeStreams.get(peerId);
+      const hasAudio = streamData?.stream?.getAudioTracks().length > 0;
+      if (tvAudio) {
+        tvAudio.textContent = hasAudio ? '🔊 Áudio Ativo' : '🔇 Sem Áudio';
+      }
+
+      this.checkAudioAutoplay();
+      this.updateSwitcher();
+      this.showHUD();
+    },
+
+    onResetSpotlight() {
+      if (!this.isTV) return;
+      const tvNum = document.getElementById('tv-channel-num');
+      const tvName = document.getElementById('tv-streamer-name');
+      if (tvNum) tvNum.textContent = 'CANAL 0/0';
+      if (tvName) tvName.textContent = 'Aguardando Transmissão';
+      this.updateSwitcher();
+    },
+
+    checkAudioAutoplay() {
+      if (!this.isTV || !spotlightVideo) return;
+      const overlay = document.getElementById('tv-audio-unlock-overlay');
+      if (spotlightVideo.muted && spotlightVideo.srcObject && !webrtc?.isSharingScreen) {
+        spotlightVideo.muted = false;
+        spotlightVideo.play().catch(() => {
+          spotlightVideo.muted = true;
+          if (overlay) overlay.style.display = 'flex';
+        });
+      } else if (overlay) {
+        overlay.style.display = 'none';
+      }
+    },
+
+    unlockAudio() {
+      if (spotlightVideo) {
+        spotlightVideo.muted = false;
+        spotlightVideo.play().catch(() => {});
+      }
+      const overlay = document.getElementById('tv-audio-unlock-overlay');
+      if (overlay) overlay.style.display = 'none';
+      showNotice('🔊 Áudio liberado com sucesso!', 'success');
+    },
+
+    updateSwitcher() {
+      const container = document.getElementById('tv-stream-cards-track');
+      const badge = document.getElementById('tv-active-count-badge');
+      if (!container) return;
+
+      const entries = Array.from(activeStreams.entries());
+      if (badge) {
+        badge.textContent = entries.length + ' ao vivo';
+      }
+
+      container.innerHTML = '';
+      if (entries.length === 0) {
+        container.innerHTML = '<div style="padding: 16px; color: #94a3b8; font-size: 0.95rem;">Nenhuma transmissão ativa no momento. Assim que alguém transmitir, o canal aparecerá aqui.</div>';
+        return;
+      }
+
+      entries.forEach(([peerId, data], index) => {
+        const { stream, user } = data;
+        const isCurrent = (peerId === pinnedPeerId);
+
+        const card = document.createElement('div');
+        card.className = 'tv-stream-card ' + (isCurrent ? 'tv-card-active' : '') + ' ' + (index === this.focusedIndex ? 'tv-card-focused' : '');
+        card.tabIndex = 0;
+        card.dataset.peerId = peerId;
+        card.dataset.index = index;
+
+        // Top Tag
+        const topBar = document.createElement('div');
+        topBar.className = 'tv-stream-card-top';
+        topBar.innerHTML = '<span class="tv-card-channel-tag">CANAL ' + (index + 1) + '</span><span class="live-pill" style="font-size: 0.68rem; padding: 2px 7px;">AO VIVO</span>';
+        card.appendChild(topBar);
+
+        // Mini preview video
+        const video = document.createElement('video');
+        video.autoplay = true;
+        video.muted = true;
+        video.playsInline = true;
+        video.srcObject = stream;
+        card.appendChild(video);
+
+        // Overlay & Content
+        const overlay = document.createElement('div');
+        overlay.className = 'tv-stream-card-overlay';
+        card.appendChild(overlay);
+
+        const content = document.createElement('div');
+        content.className = 'tv-stream-card-content';
+        content.innerHTML = '<div class="tv-stream-card-name">@' + (user?.username || 'streamer') + '</div><div class="tv-card-status-label">' + (isCurrent ? '★ ASSISTINDO AGORA' : 'Pressione [OK] para sintonizar') + '</div>';
+        card.appendChild(content);
+
+        card.addEventListener('click', () => {
+          this.focusedIndex = index;
+          pinStream(peerId);
+          this.showHUD();
+        });
+
+        container.appendChild(card);
+      });
+    },
+
+    switchChannel(delta) {
+      const peers = this.getActivePeersList();
+      if (peers.length <= 1) return;
+
+      let currentIdx = peers.indexOf(pinnedPeerId);
+      if (currentIdx === -1) currentIdx = 0;
+
+      let nextIdx = (currentIdx + delta + peers.length) % peers.length;
+      this.focusedIndex = nextIdx;
+      pinStream(peers[nextIdx]);
+      this.showHUD();
+    },
+
+    handleKeyDown(e) {
+      if (e.target && e.target.tagName === 'INPUT') return;
+
+      // Tecla 'T' alterna Modo TV
+      if (e.key === 't' || e.key === 'T') {
+        e.preventDefault();
+        this.toggle();
+        return;
+      }
+
+      if (!this.isTV) return;
+
+      const peers = this.getActivePeersList();
+
+      // Setas Esquerda / Direita: Troca direta de canal (estilo TV)
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        this.switchChannel(-1);
+        return;
+      }
+
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        this.switchChannel(1);
+        return;
+      }
+
+      // Setas Cima / Baixo: Alterna volume ou reexibe OSD
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (spotlightVolumeSlider) {
+          spotlightVolumeSlider.value = Math.min(1, parseFloat(spotlightVolumeSlider.value) + 0.1);
+          spotlightVolumeSlider.dispatchEvent(new Event('input'));
+        }
+        this.showHUD();
+        return;
+      }
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (spotlightVolumeSlider) {
+          spotlightVolumeSlider.value = Math.max(0, parseFloat(spotlightVolumeSlider.value) - 0.1);
+          spotlightVolumeSlider.dispatchEvent(new Event('input'));
+        }
+        this.showHUD();
+        return;
+      }
+
+      // Enter ou Barra de Espaço: Libera áudio ou confirma canal
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        const overlay = document.getElementById('tv-audio-unlock-overlay');
+        if (overlay && overlay.style.display !== 'none') {
+          this.unlockAudio();
+          return;
+        }
+        if (peers.length > 0) {
+          pinStream(peers[this.focusedIndex % peers.length]);
+        }
+        this.showHUD();
+        return;
+      }
+
+      // Tecla M: Mudo
+      if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        const muteBtn = document.getElementById('btn-spotlight-mute');
+        if (muteBtn) muteBtn.click();
+        this.showHUD();
+        return;
+      }
+
+      // Teclas numéricas 1 a 9: Sintoniza canal direto
+      if (e.key >= '1' && e.key <= '9') {
+        const targetIdx = parseInt(e.key, 10) - 1;
+        if (peers[targetIdx]) {
+          e.preventDefault();
+          this.focusedIndex = targetIdx;
+          pinStream(peers[targetIdx]);
+          this.showHUD();
+        }
+        return;
+      }
+    }
+  };
+
+  TVMode.init();
   initAppVersion();
 
   // Início

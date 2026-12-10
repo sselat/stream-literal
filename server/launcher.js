@@ -5,6 +5,8 @@
  */
 
 require('dotenv').config();
+const { setupTimestampedConsole } = require('./utils/logger');
+setupTimestampedConsole();
 const { execSync } = require('child_process');
 const { startTunnel } = require('./scripts/tunnel');
 

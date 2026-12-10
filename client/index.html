@@ -5,12 +5,32 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Stream Literal — Compartilhamento de Tela Privado</title>
   <link rel="icon" type="image/png" href="assets/logo.png">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=1.0.6">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <!-- Socket.io client local bundle -->
-  <script src="js/socket.io.min.js"></script>
+  <script src="js/socket.io.min.js?v=1.0.6"></script>
+  <!-- Detecção Imediata de Smart TV (Executa antes da renderização) -->
+  <script>
+    (function() {
+      try {
+        var ua = (navigator.userAgent || '').toLowerCase();
+        var isTV = /smart[-_]?tv|tizen|web0s|webos|googletv|appletv|android tv|firetv|pov_tv|netcast|viera|bravia|large screen|aftt|aftm|playstation|xbox/i.test(ua);
+        var params = new URLSearchParams(window.location.search);
+        var forceTV = params.has('tv') || params.get('modo') === 'tv';
+        var forceNoTV = params.get('tv') === '0';
+        var savedTV = localStorage.getItem('stream_literal_tv_mode');
+
+        if (forceNoTV) {
+          localStorage.setItem('stream_literal_tv_mode', 'false');
+        } else if (forceTV || savedTV === 'true' || isTV) {
+          document.documentElement.classList.add('tv-mode');
+          localStorage.setItem('stream_literal_tv_mode', 'true');
+        }
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body class="dark-theme">
 
@@ -42,6 +62,16 @@
         <button type="submit" id="btn-login" class="btn btn-primary btn-block">
           <span>Entrar na Sala</span>
         </button>
+        <div class="login-tv-options">
+          <label class="remember-device-label" title="Mantém você conectado automaticamente neste dispositivo">
+            <input type="checkbox" id="remember-device" checked>
+            <span>Lembrar login</span>
+          </label>
+          <button type="button" id="btn-toggle-tv-mode-login" class="btn-tv-mode-pill" title="Alternar Modo TV para assistir na televisão">
+            <span class="tv-icon">📺</span>
+            <span id="tv-mode-login-text">Modo TV</span>
+          </button>
+        </div>
       </form>
 
       <div class="auth-footer">
@@ -51,7 +81,7 @@
 
     <!-- Tag da versão no canto inferior direito da tela de login -->
     <div class="login-version-tag">
-      <span class="app-version-badge" id="login-app-version">v1.0.4</span>
+      <span class="app-version-badge" id="login-app-version">v1.0.6</span>
     </div>
   </div>
 
@@ -99,6 +129,14 @@
             <span class="user-role" id="user-role-badge">Membro</span>
           </div>
         </div>
+
+        <button id="btn-toggle-tv-mode" class="btn-nav-action btn-tv-pill" title="Alternar Modo TV (Assistir do Sofá)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="7" width="20" height="15" rx="2" ry="2"></rect>
+            <polyline points="17 2 12 7 7 2"></polyline>
+          </svg>
+          <span id="tv-mode-nav-text">Modo TV</span>
+        </button>
 
         <button id="btn-logout" class="btn-nav-icon" title="Sair da conta">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -161,13 +199,28 @@
         <!-- Player de Vídeo em Destaque -->
         <div id="spotlight-player-wrapper" class="spotlight-player-wrapper" style="display: none;">
           <video id="spotlight-video" autoplay playsinline></video>
+
+          <!-- Overlay de Status da Conexão WebRTC (evita tela preta sem explicação) -->
+          <div id="spotlight-status-overlay" class="spotlight-status-overlay" style="display: none;">
+            <div class="spotlight-status-card">
+              <div id="spotlight-status-spinner" class="spotlight-status-spinner"></div>
+              <div id="spotlight-status-icon" class="spotlight-status-icon" style="display: none;">📡</div>
+              <h3 id="spotlight-status-title">Conectando à transmissão...</h3>
+              <p id="spotlight-status-desc">Estabelecendo rota WebRTC com o transmissor.</p>
+            </div>
+          </div>
+
+          <!-- Aviso clicável caso o navegador bloqueie autoplay com som -->
+          <button id="spotlight-unmute-prompt" class="spotlight-unmute-prompt" type="button" style="display: none;">
+            <span>🔊 Clique para ativar o áudio da transmissão</span>
+          </button>
           
           <!-- Barra de Informações do Vídeo -->
           <div class="spotlight-overlay-top">
             <div class="streamer-badge">
               <span class="live-pill">AO VIVO</span>
               <span id="spotlight-streamer-name">Transmitindo</span>
-              <span class="quality-badge" id="spotlight-quality-badge">1080p • 60 FPS</span>
+              <span class="quality-badge" id="spotlight-quality-badge">Conectando...</span>
             </div>
             <div class="stream-indicators" id="spotlight-audio-indicator">
               <span class="audio-status-pill">🔊 Áudio Ativo</span>
@@ -207,6 +260,63 @@
                 <svg id="icon-fullscreen-exit" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: none;">
                   <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"></path>
                 </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ================= MODO TV: OSD E SELETOR DE STREAMS ================= -->
+        <div id="tv-osd-container" class="tv-osd-container">
+          <!-- Banner Superior do Canal (Informações da transmissão) -->
+          <div id="tv-channel-banner" class="tv-channel-banner">
+            <div class="tv-channel-left">
+              <div class="tv-channel-badge" id="tv-channel-num">CANAL 1/1</div>
+              <div class="tv-streamer-meta">
+                <h2 id="tv-streamer-name">Transmitindo</h2>
+                <div class="tv-streamer-sub">
+                  <span class="tv-live-pill"><span class="tv-pulse-dot"></span> AO VIVO NA TV</span>
+                  <span class="tv-quality-pill" id="tv-quality-pill">1080p • 60 FPS</span>
+                  <span class="tv-audio-pill" id="tv-audio-pill">🔊 Áudio Ativo</span>
+                </div>
+              </div>
+            </div>
+            <div class="tv-channel-right">
+              <div class="tv-remote-shortcuts">
+                <span class="tv-key-hint"><strong>[ ◄ / ► ]</strong> Trocar Canal</span>
+                <span class="tv-key-hint"><strong>[ ▲ / ▼ ]</strong> Seletor</span>
+                <span class="tv-key-hint"><strong>[ M ]</strong> Mudo</span>
+              </div>
+              <button id="tv-btn-exit" class="tv-exit-btn" title="Sair do Modo TV (Pressione T)">
+                <span>Sair do Modo TV (T)</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Seletor Inferior de Streams Estilo Carrossel de TV -->
+          <div id="tv-stream-switcher" class="tv-stream-switcher">
+            <div class="tv-switcher-bar">
+              <div class="tv-switcher-title-group">
+                <span class="tv-switcher-icon">📺</span>
+                <h3>CANAIS DISPONÍVEIS</h3>
+                <span class="tv-switcher-badge" id="tv-active-count-badge">0 ao vivo</span>
+              </div>
+              <span class="tv-switcher-instructions">Navegue com [ ◄ ] e [ ► ] e pressione [ OK ] para sintonizar</span>
+            </div>
+            <div id="tv-stream-cards-track" class="tv-stream-cards-track">
+              <!-- Cards gerados dinamicamente via JS -->
+            </div>
+          </div>
+
+          <!-- Alerta de Desbloqueio de Áudio na Smart TV -->
+          <div id="tv-audio-unlock-overlay" class="tv-audio-unlock-overlay" style="display: none;">
+            <div class="tv-audio-unlock-card">
+              <div class="tv-audio-icon-glow">🔊</div>
+              <div class="tv-audio-info">
+                <h3>Áudio Pausado pelo Navegador da TV</h3>
+                <p>Navegadores de Smart TV exigem uma interação para liberar o som da transmissão.</p>
+              </div>
+              <button id="tv-btn-unlock-audio" class="btn-tv-unlock-ok" type="button">
+                <span>[ OK ] Ativar Áudio Agora</span>
               </button>
             </div>
           </div>
@@ -288,7 +398,7 @@
 
         <!-- Rodapé do menu lateral com versão do app -->
         <div class="sidebar-footer">
-          <span class="app-version-badge" id="sidebar-app-version">v1.0.4</span>
+          <span class="app-version-badge" id="sidebar-app-version">v1.0.6</span>
         </div>
       </aside>
 
@@ -380,7 +490,7 @@
         <span class="updater-modal-icon">🚀</span>
       </div>
       <h2 id="updater-modal-title">Atualização Pronta!</h2>
-      <p id="updater-modal-message">O Stream Literal foi atualizado para a versão <strong id="updater-modal-ver">v1.0.4</strong>.</p>
+      <p id="updater-modal-message">O Stream Literal foi atualizado para a versão <strong id="updater-modal-ver">v1.0.6</strong>.</p>
       
       <div class="updater-countdown-container" id="updater-countdown-container">
         <p class="updater-countdown-text">Reiniciando automaticamente em <strong id="updater-countdown-num">6</strong> segundos...</p>
@@ -396,10 +506,10 @@
   </div>
 
   <!-- Scripts da aplicação -->
-  <script src="js/config.js"></script>
-  <script src="js/api.js"></script>
-  <script src="js/audio_bridge.js"></script>
-  <script src="js/webrtc.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/config.js?v=1.0.6"></script>
+  <script src="js/api.js?v=1.0.6"></script>
+  <script src="js/audio_bridge.js?v=1.0.6"></script>
+  <script src="js/webrtc.js?v=1.0.6"></script>
+  <script src="js/app.js?v=1.0.6"></script>
 </body>
 </html>

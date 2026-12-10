@@ -2240,3 +2240,647 @@ body.is-fullscreen .main-header,
 .updater-modal-card .updater-progress-fill {
   animation: updaterCountdown 6s linear forwards;
 }
+
+/* ========================================================
+   MODO TV (LEANBACK / 10-FOOT UI PARA SMART TVS)
+   ======================================================== */
+
+.login-tv-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 14px;
+  padding: 8px 0;
+  gap: 12px;
+}
+
+.remember-device-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.remember-device-label input[type="checkbox"] {
+  accent-color: var(--primary);
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+.btn-tv-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  color: #c7d2fe;
+  padding: 6px 14px;
+  border-radius: var(--radius-full);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  user-select: none;
+}
+
+.btn-tv-mode-pill:hover,
+.btn-tv-mode-pill:focus-visible {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+  transform: scale(1.04);
+  box-shadow: 0 0 16px rgba(99, 102, 241, 0.4);
+}
+
+.btn-tv-pill {
+  color: #a5b4fc !important;
+  border-color: rgba(99, 102, 241, 0.35) !important;
+  background: rgba(99, 102, 241, 0.08) !important;
+}
+
+.btn-tv-pill:hover,
+.btn-tv-pill:focus-visible {
+  background: rgba(99, 102, 241, 0.25) !important;
+  color: #fff !important;
+  border-color: var(--primary) !important;
+}
+
+/* ========================================================
+   ESTILOS ATIVOS QUANDO BODY ESTIVER EM .tv-mode
+   ======================================================== */
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) {
+  background-color: #000 !important;
+  overflow: hidden !important;
+  user-select: none;
+}
+
+:is(html.tv-mode, body.tv-mode, html.tv-mode body).hide-cursor,
+:is(html.tv-mode, body.tv-mode, html.tv-mode body).hide-cursor * {
+  cursor: none !important;
+}
+
+/* Oculta menus e controles de desktop que não fazem sentido na TV */
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) #sidebar-streams,
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) #btn-sidebar-edge-tab,
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) .floating-dock-container,
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) .top-nav,
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) .main-header,
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) .login-version-tag {
+  display: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Transforma o palco principal em tela 100% cheia e sem bordas */
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) .main-stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  margin: 0;
+  padding: 0;
+  background: #000;
+  z-index: 10;
+}
+
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) .spotlight-container {
+  width: 100vw;
+  height: 100vh;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: #000;
+}
+
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) .spotlight-player-wrapper {
+  width: 100vw;
+  height: 100vh;
+  border-radius: 0;
+  background: #000;
+}
+
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) #spotlight-video {
+  width: 100vw;
+  height: 100vh;
+  object-fit: contain;
+  background: #000;
+}
+
+/* Esconde controles padrão de mouse do spotlight na TV para usar o OSD limpo */
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) .spotlight-overlay-top,
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) .spotlight-controls {
+  display: none !important;
+}
+
+/* Estado vazio na TV com escala para leitura a 3 metros */
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) .spotlight-empty-state {
+  transform: scale(1.25);
+}
+
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) .spotlight-empty-state .btn-empty-cta {
+  display: none; /* Quem está na TV não transmite tela */
+}
+
+/* Tela de login ampliada no Modo TV */
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) .auth-card {
+  max-width: 500px;
+  padding: 48px 40px;
+  transform: scale(1.1);
+  box-shadow: 0 0 50px rgba(99, 102, 241, 0.25);
+}
+
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) .auth-card input {
+  font-size: 1.15rem;
+  padding: 14px 18px;
+}
+
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) .auth-card .btn-primary {
+  font-size: 1.2rem;
+  padding: 16px;
+  font-weight: 700;
+}
+
+/* ========================================================
+   TV OSD (ON-SCREEN DISPLAY) E BANNER DE CANAL
+   ======================================================== */
+.tv-osd-container {
+  display: none;
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 36px 48px;
+  opacity: 0;
+  transition: opacity 0.35s cubic-bezier(0.16, 1, 0.3, 1), transform 0.35s ease;
+}
+
+:is(html.tv-mode, body.tv-mode, html.tv-mode body) .tv-osd-container {
+  display: flex;
+}
+
+:is(html.tv-mode, body.tv-mode, html.tv-mode body).tv-hud-visible .tv-osd-container {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Top Channel Banner */
+.tv-channel-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.94) 0%, rgba(30, 41, 59, 0.88) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(20px);
+  padding: 18px 28px;
+  border-radius: 20px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+  transform: translateY(-8px);
+  transition: transform 0.3s ease;
+}
+
+:is(html.tv-mode, body.tv-mode, html.tv-mode body).tv-hud-visible .tv-channel-banner {
+  transform: translateY(0);
+}
+
+.tv-channel-left {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.tv-channel-badge {
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  color: #fff;
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 1px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  box-shadow: 0 4px 15px rgba(99, 102, 241, 0.5);
+}
+
+.tv-streamer-meta h2 {
+  font-size: 1.85rem;
+  font-weight: 800;
+  color: #fff;
+  margin: 0 0 4px 0;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+}
+
+.tv-streamer-sub {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tv-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+}
+
+.tv-pulse-dot {
+  width: 8px;
+  height: 8px;
+  background-color: #ef4444;
+  border-radius: 50%;
+  animation: pulseDot 1.5s infinite;
+}
+
+@keyframes pulseDot {
+  0% { transform: scale(0.9); opacity: 0.8; }
+  50% { transform: scale(1.3); opacity: 1; box-shadow: 0 0 10px #ef4444; }
+  100% { transform: scale(0.9); opacity: 0.8; }
+}
+
+.tv-quality-pill,
+.tv-audio-pill {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #94a3b8;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+}
+
+.tv-channel-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.tv-remote-shortcuts {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.tv-key-hint {
+  font-size: 0.85rem;
+  color: #cbd5e1;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 6px 12px;
+  border-radius: 8px;
+}
+
+.tv-key-hint strong {
+  color: #a5b4fc;
+  font-weight: 700;
+}
+
+.tv-exit-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: #cbd5e1;
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 8px 16px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.tv-exit-btn:hover,
+.tv-exit-btn:focus-visible {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fff;
+  border-color: #ef4444;
+}
+
+/* ========================================================
+   SELETOR DE TRANSMISSÕES (CARROSSEL DE CANAIS DA TV)
+   ======================================================== */
+.tv-stream-switcher {
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.92) 0%, rgba(10, 14, 23, 0.98) 100%);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  backdrop-filter: blur(28px);
+  border-radius: 24px;
+  padding: 22px 30px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85), 0 0 40px rgba(99, 102, 241, 0.15);
+  transform: translateY(12px);
+  transition: transform 0.3s ease;
+}
+
+:is(html.tv-mode, body.tv-mode, html.tv-mode body).tv-hud-visible .tv-stream-switcher {
+  transform: translateY(0);
+}
+
+.tv-switcher-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.tv-switcher-title-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tv-switcher-icon {
+  font-size: 1.4rem;
+}
+
+.tv-switcher-title-group h3 {
+  font-size: 1.1rem;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: #fff;
+  margin: 0;
+}
+
+.tv-switcher-badge {
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+}
+
+.tv-switcher-instructions {
+  font-size: 0.85rem;
+  color: #94a3b8;
+}
+
+/* Track horizontal de cards de transmissões */
+.tv-stream-cards-track {
+  display: flex;
+  gap: 20px;
+  overflow-x: auto;
+  padding: 8px 4px 12px 4px;
+  scroll-behavior: smooth;
+}
+
+.tv-stream-cards-track::-webkit-scrollbar {
+  height: 6px;
+}
+
+.tv-stream-card {
+  position: relative;
+  flex: 0 0 280px;
+  height: 160px;
+  background: rgba(30, 41, 59, 0.8);
+  border: 2px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 16px;
+}
+
+.tv-stream-card video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.tv-stream-card-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.2) 0%, rgba(10, 14, 23, 0.88) 85%);
+  pointer-events: none;
+}
+
+.tv-stream-card-content {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tv-stream-card-top {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 2;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.tv-card-channel-tag {
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(6px);
+  color: #e2e8f0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+.tv-stream-card-name {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+}
+
+.tv-card-status-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+/* Card focado ou atualmente sintonizado */
+.tv-stream-card:hover,
+.tv-stream-card.tv-card-focused {
+  border-color: #6366f1;
+  transform: translateY(-6px) scale(1.05);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.7), 0 0 24px rgba(99, 102, 241, 0.6);
+}
+
+.tv-stream-card.tv-card-active {
+  border-color: #10b981;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.7), 0 0 24px rgba(16, 185, 129, 0.6);
+}
+
+.tv-stream-card.tv-card-active .tv-card-status-label {
+  color: #34d399;
+  font-weight: 700;
+}
+
+/* ========================================================
+   MODAL DE DESBLOQUEIO DE ÁUDIO NA SMART TV
+   ======================================================== */
+.tv-audio-unlock-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(14px);
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.tv-audio-unlock-card {
+  max-width: 480px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 2px solid #6366f1;
+  border-radius: 24px;
+  padding: 36px 32px;
+  text-align: center;
+  box-shadow: 0 25px 60px rgba(0, 0, 0, 0.9), 0 0 40px rgba(99, 102, 241, 0.35);
+  animation: fadeIn 0.3s ease-out;
+}
+
+.tv-audio-icon-glow {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 18px;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.4) 0%, transparent 70%);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2.5rem;
+}
+
+.tv-audio-info h3 {
+  font-size: 1.4rem;
+  font-weight: 800;
+  color: #fff;
+  margin-bottom: 8px;
+}
+
+.tv-audio-info p {
+  font-size: 0.95rem;
+  color: #94a3b8;
+  line-height: 1.5;
+  margin-bottom: 24px;
+}
+
+.btn-tv-unlock-ok {
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  color: #fff;
+  border: none;
+  font-size: 1.15rem;
+  font-weight: 700;
+  padding: 16px 32px;
+  border-radius: 12px;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(99, 102, 241, 0.5);
+  transition: all 0.2s ease;
+  width: 100%;
+}
+
+.btn-tv-unlock-ok:hover,
+.btn-tv-unlock-ok:focus-visible {
+  transform: scale(1.04);
+  box-shadow: 0 12px 30px rgba(99, 102, 241, 0.7);
+}
+
+/* ========================================================
+   OVERLAY DE STATUS WEBRTC E DESBLOQUEIO DE AUTOPLAY
+   ======================================================== */
+.spotlight-status-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 14, 23, 0.82);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  padding: 24px;
+}
+
+.spotlight-status-card {
+  max-width: 440px;
+  text-align: center;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  border-radius: 16px;
+  padding: 24px 28px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65);
+}
+
+.spotlight-status-spinner {
+  width: 36px;
+  height: 36px;
+  margin: 0 auto 14px;
+  border: 3px solid rgba(99, 102, 241, 0.25);
+  border-top-color: #6366f1;
+  border-radius: 50%;
+  animation: spin 0.85s linear infinite;
+}
+
+.spotlight-status-icon {
+  font-size: 2rem;
+  line-height: 1;
+  margin-bottom: 12px;
+}
+
+.spotlight-status-card h3 {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #f8fafc;
+  margin: 0 0 6px 0;
+}
+
+.spotlight-status-card p {
+  font-size: 0.85rem;
+  color: #94a3b8;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.spotlight-status-overlay.is-error .spotlight-status-card {
+  border-color: rgba(239, 68, 68, 0.5);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.7), 0 0 24px rgba(239, 68, 68, 0.18);
+}
+
+.spotlight-unmute-prompt {
+  position: absolute;
+  top: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.95), rgba(139, 92, 246, 0.95));
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  padding: 10px 20px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6), 0 0 20px rgba(99, 102, 241, 0.45);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.spotlight-unmute-prompt:hover {
+  transform: translateX(-50%) scale(1.04);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7), 0 0 26px rgba(99, 102, 241, 0.65);
+}

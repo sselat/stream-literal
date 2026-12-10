@@ -4,13 +4,14 @@
  */
 
 class WebRTCManager {
-  constructor(socket, currentUser, onStreamAdded, onStreamRemoved, onStreamingStateChanged, onNotice) {
+  constructor(socket, currentUser, onStreamAdded, onStreamRemoved, onStreamingStateChanged, onNotice, onConnectionStateChanged) {
     this.socket = socket;
     this.currentUser = currentUser;
-    this.onStreamAdded = onStreamAdded;             // callback(peerId, stream, user)
-    this.onStreamRemoved = onStreamRemoved;         // callback(peerId)
-    this.onStreamingStateChanged = onStreamingStateChanged; // callback(isSharing)
-    this.onNotice = onNotice;                       // callback(message, type)
+    this.onStreamAdded = onStreamAdded;                       // callback(peerId, stream, user)
+    this.onStreamRemoved = onStreamRemoved;                   // callback(peerId)
+    this.onStreamingStateChanged = onStreamingStateChanged;   // callback(isSharing)
+    this.onNotice = onNotice;                                 // callback(message, type)
+    this.onConnectionStateChanged = onConnectionStateChanged; // callback(peerId, state, detail)
 
     this.localStream = null;
     this.isSharingScreen = false;
@@ -21,9 +22,13 @@ class WebRTCManager {
     // Conexões de RECEBIMENTO (quando EU sou o viewer): streamerPeerId -> RTCPeerConnection
     this.receiveConnections = new Map();
 
+    // Timers de tolerância para desconexões ICE transitórias: connectionKey -> timeoutId
+    this.disconnectTimers = new Map();
+
     // Filas de ICE Candidates: connectionKey -> [candidate]
     this.iceCandidateQueues = new Map();
 
+    this.hasTurn = false;
     this.rtcConfig = {
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
@@ -32,7 +37,59 @@ class WebRTCManager {
       ]
     };
 
+    // Carrega servidores ICE/TURN dinâmicos do backend (com fallback seguro para STUN)
+    this.iceReadyPromise = this.loadIceServers();
+
     this.setupSocketListeners();
+  }
+
+  async loadIceServers() {
+    if (typeof API === 'undefined' || typeof API.getIceServers !== 'function') {
+      return;
+    }
+    try {
+      const cfg = await API.getIceServers();
+      if (cfg && Array.isArray(cfg.iceServers) && cfg.iceServers.length > 0) {
+        this.rtcConfig = { iceServers: cfg.iceServers };
+        this.hasTurn = Boolean(cfg.hasTurn);
+        console.log(`🌐 [WebRTC] ICE servers carregados (${cfg.provider || 'custom'}, TURN: ${this.hasTurn ? 'ATIVO' : 'desativado'})`);
+      }
+    } catch (err) {
+      console.warn('⚠️ [WebRTC] Mantendo STUN padrão:', err.message);
+    }
+  }
+
+  /**
+   * Insere b=AS e b=TIAS na seção de vídeo do SDP na posição correta (após a linha c=),
+   * seguindo a RFC 4566 para máxima compatibilidade entre navegadores e WebView2.
+   */
+  applyVideoBandwidthSdp(sdp, maxKbps = 8000) {
+    if (!sdp) return sdp;
+    const maxBps = maxKbps * 1000;
+    const sections = sdp.split(/\r?\nm=/);
+
+    for (let i = 1; i < sections.length; i++) {
+      if (!sections[i].startsWith('video ')) continue;
+
+      const lines = sections[i].split(/\r?\n/).filter((line) => {
+        return !line.startsWith('b=AS:') && !line.startsWith('b=TIAS:');
+      });
+
+      const cIndex = lines.findIndex((line) => line.startsWith('c='));
+      const insertAt = cIndex !== -1 ? cIndex + 1 : 1;
+      lines.splice(insertAt, 0, `b=AS:${maxKbps}`, `b=TIAS:${maxBps}`);
+      sections[i] = lines.join('\r\n');
+    }
+
+    return sections.join('\r\nm=');
+  }
+
+  clearDisconnectTimer(key) {
+    const timer = this.disconnectTimers.get(key);
+    if (timer) {
+      clearTimeout(timer);
+      this.disconnectTimers.delete(key);
+    }
   }
 
   setupSocketListeners() {
@@ -243,6 +300,7 @@ class WebRTCManager {
   // Cria uma conexão de ENVIO dedicada para um espectador específico
   async createSendConnection(viewerPeerId) {
     try {
+      await this.iceReadyPromise;
       this.closeSendConnection(viewerPeerId);
 
       const pc = new RTCPeerConnection(this.rtcConfig);
@@ -259,6 +317,7 @@ class WebRTCManager {
 
       // Envia candidatos ICE para o espectador
       pc.onicecandidate = (event) => {
+        if (this.sendConnections.get(viewerPeerId) !== pc) return;
         if (event.candidate) {
           this.socket.emit('webrtc-ice-candidate', {
             toPeerId: viewerPeerId,
@@ -268,13 +327,31 @@ class WebRTCManager {
         }
       };
 
-      pc.oniceconnectionstatechange = () => {
-        if (['disconnected', 'failed', 'closed'].includes(pc.iceConnectionState)) {
+      const handleSendState = () => {
+        if (this.sendConnections.get(viewerPeerId) !== pc) return;
+        const iceState = pc.iceConnectionState;
+        const connState = pc.connectionState;
+
+        if (iceState === 'connected' || iceState === 'completed') {
+          this.clearDisconnectTimer(queueKey);
+        } else if (iceState === 'disconnected') {
+          this.clearDisconnectTimer(queueKey);
+          const timer = setTimeout(() => {
+            if (this.sendConnections.get(viewerPeerId) === pc && ['disconnected', 'failed', 'closed'].includes(pc.iceConnectionState)) {
+              this.closeSendConnection(viewerPeerId);
+            }
+          }, 6000);
+          this.disconnectTimers.set(queueKey, timer);
+        } else if (iceState === 'failed' || iceState === 'closed' || connState === 'failed') {
+          this.clearDisconnectTimer(queueKey);
           this.closeSendConnection(viewerPeerId);
         }
       };
 
-      // Configura parâmetros de codificação de alta fidelidade no sender de vídeo (8 Mbps, 60 FPS)
+      pc.oniceconnectionstatechange = handleSendState;
+      pc.onconnectionstatechange = handleSendState;
+
+      // Configura parâmetros de codificação no sender de vídeo (equilíbrio entre nitidez e FPS)
       const senders = pc.getSenders();
       const videoSender = senders.find(s => s.track && s.track.kind === 'video');
       if (videoSender && videoSender.getParameters) {
@@ -283,9 +360,10 @@ class WebRTCManager {
           if (!params.encodings || params.encodings.length === 0) {
             params.encodings = [{}];
           }
-          params.encodings[0].maxBitrate = 8_000_000; // 8 Mbps para 1080p 60fps nítido
+          params.encodings[0].maxBitrate = 8_000_000; // até 8 Mbps para 1080p 60fps nítido
           params.encodings[0].maxFramerate = 60;
-          params.degradationPreference = 'maintain-framerate';
+          // 'balanced' evita derrubar janelas para resoluções mínimas com dimensões ímpares (ex: 480x269)
+          params.degradationPreference = 'balanced';
           await videoSender.setParameters(params);
         } catch (pErr) {
           console.warn('[WebRTC] Parâmetros de sender de vídeo:', pErr);
@@ -294,7 +372,7 @@ class WebRTCManager {
 
       const offer = await pc.createOffer();
       if (offer.sdp) {
-        offer.sdp = offer.sdp.replace(/(m=video[^\r\n]*)/g, "$1\r\nb=AS:8000\r\nb=TIAS:8000000");
+        offer.sdp = this.applyVideoBandwidthSdp(offer.sdp, 8000);
       }
       await pc.setLocalDescription(offer);
 
@@ -314,6 +392,7 @@ class WebRTCManager {
 
   async handleOffer(fromPeerId, streamerId, offer, fromUser) {
     try {
+      await this.iceReadyPromise;
       console.log(`📥 Recebendo oferta de transmissão de @${fromUser?.username || streamerId}...`);
       this.closeReceiveConnection(streamerId);
 
@@ -321,15 +400,38 @@ class WebRTCManager {
       this.receiveConnections.set(streamerId, pc);
       const queueKey = `receive_${streamerId}`;
       this.iceCandidateQueues.set(queueKey, []);
+      const fallbackStream = new MediaStream();
+
+      if (this.onConnectionStateChanged) {
+        this.onConnectionStateChanged(streamerId, 'connecting', { user: fromUser, hasTurn: this.hasTurn });
+      }
 
       // Quando as trilhas de vídeo/áudio remotas chegam
       pc.ontrack = (event) => {
+        if (this.receiveConnections.get(streamerId) !== pc) return;
         console.log(`🎬 Trilha de vídeo/áudio recebida de ${streamerId}:`, event.track.kind);
-        const remoteStream = event.streams[0] || new MediaStream([event.track]);
+
+        let remoteStream = event.streams && event.streams[0];
+        if (!remoteStream) {
+          fallbackStream.addTrack(event.track);
+          remoteStream = fallbackStream;
+        }
+
+        event.track.onunmute = () => {
+          if (this.receiveConnections.get(streamerId) !== pc) return;
+          if (this.onConnectionStateChanged) {
+            this.onConnectionStateChanged(streamerId, 'receiving', {
+              kind: event.track.kind,
+              user: fromUser
+            });
+          }
+        };
+
         this.onStreamAdded(streamerId, remoteStream, fromUser);
       };
 
       pc.onicecandidate = (event) => {
+        if (this.receiveConnections.get(streamerId) !== pc) return;
         if (event.candidate) {
           this.socket.emit('webrtc-ice-candidate', {
             toPeerId: streamerId,
@@ -339,12 +441,53 @@ class WebRTCManager {
         }
       };
 
-      pc.oniceconnectionstatechange = () => {
-        if (['disconnected', 'failed', 'closed'].includes(pc.iceConnectionState)) {
+      const handleReceiveState = () => {
+        if (this.receiveConnections.get(streamerId) !== pc) return;
+        const iceState = pc.iceConnectionState;
+        const connState = pc.connectionState;
+        console.log(`🔗 [WebRTC] Estado ICE (${streamerId}): ice=${iceState}, conn=${connState}`);
+
+        if (iceState === 'checking' || connState === 'connecting') {
+          if (this.onConnectionStateChanged) {
+            this.onConnectionStateChanged(streamerId, 'connecting', { user: fromUser, hasTurn: this.hasTurn });
+          }
+        } else if (iceState === 'connected' || iceState === 'completed') {
+          this.clearDisconnectTimer(queueKey);
+          if (this.onConnectionStateChanged) {
+            this.onConnectionStateChanged(streamerId, 'connected', { user: fromUser, hasTurn: this.hasTurn });
+          }
+        } else if (iceState === 'disconnected') {
+          if (this.onConnectionStateChanged) {
+            this.onConnectionStateChanged(streamerId, 'reconnecting', { user: fromUser, hasTurn: this.hasTurn });
+          }
+          this.clearDisconnectTimer(queueKey);
+          const timer = setTimeout(() => {
+            if (this.receiveConnections.get(streamerId) === pc && ['disconnected', 'failed', 'closed'].includes(pc.iceConnectionState)) {
+              this.closeReceiveConnection(streamerId);
+              this.onStreamRemoved(streamerId);
+            }
+          }, 6000);
+          this.disconnectTimers.set(queueKey, timer);
+        } else if (iceState === 'failed' || connState === 'failed') {
+          this.clearDisconnectTimer(queueKey);
+          if (this.onConnectionStateChanged) {
+            this.onConnectionStateChanged(streamerId, 'failed', { user: fromUser, hasTurn: this.hasTurn });
+          }
+          if (this.onNotice) {
+            const turnHint = this.hasTurn
+              ? 'Verifique sua conexão de rede ou tente reconectar.'
+              : 'Possível bloqueio de CGNAT/IPv4 sem servidor TURN configurado no host.';
+            this.onNotice(`⚠️ Falha na conexão P2P com @${fromUser?.username || 'streamer'}. ${turnHint}`, 'warning');
+          }
+        } else if (iceState === 'closed') {
+          this.clearDisconnectTimer(queueKey);
           this.closeReceiveConnection(streamerId);
           this.onStreamRemoved(streamerId);
         }
       };
+
+      pc.oniceconnectionstatechange = handleReceiveState;
+      pc.onconnectionstatechange = handleReceiveState;
 
       await pc.setRemoteDescription(new RTCSessionDescription(offer));
 
@@ -352,7 +495,9 @@ class WebRTCManager {
       const queue = this.iceCandidateQueues.get(queueKey) || [];
       while (queue.length > 0) {
         const cand = queue.shift();
-        await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+        await pc.addIceCandidate(new RTCIceCandidate(cand)).catch((err) => {
+          console.warn('[WebRTC] addIceCandidate (fila):', err.message);
+        });
       }
 
       const answer = await pc.createAnswer();
@@ -365,6 +510,9 @@ class WebRTCManager {
       });
     } catch (err) {
       console.error(`Erro ao processar oferta de ${streamerId}:`, err);
+      if (this.onConnectionStateChanged) {
+        this.onConnectionStateChanged(streamerId, 'failed', { user: fromUser, error: err.message });
+      }
     }
   }
 
@@ -379,7 +527,9 @@ class WebRTCManager {
         const queue = this.iceCandidateQueues.get(queueKey) || [];
         while (queue.length > 0) {
           const cand = queue.shift();
-          await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+          await pc.addIceCandidate(new RTCIceCandidate(cand)).catch((err) => {
+            console.warn('[WebRTC] addIceCandidate (answer fila):', err.message);
+          });
         }
       }
     } catch (err) {
@@ -403,7 +553,9 @@ class WebRTCManager {
       }
 
       if (pc && pc.remoteDescription && pc.remoteDescription.type) {
-        await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+        await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch((err) => {
+          console.warn('[WebRTC] addIceCandidate:', err.message);
+        });
       } else {
         const queue = this.iceCandidateQueues.get(queueKey);
         if (queue) {
@@ -412,6 +564,60 @@ class WebRTCManager {
       }
     } catch (err) {
       console.error(`Erro ao adicionar candidato ICE:`, err);
+    }
+  }
+
+  /**
+   * Retorna métricas reais da stream recebida (resolução, FPS, tipo de rota P2P/TURN)
+   */
+  async getReceiveStats(streamerId) {
+    const pc = this.receiveConnections.get(streamerId);
+    if (!pc) return null;
+
+    try {
+      const stats = await pc.getStats();
+      const result = {
+        iceState: pc.iceConnectionState,
+        width: 0,
+        height: 0,
+        fps: 0,
+        framesDecoded: 0,
+        bytesReceived: 0,
+        route: 'P2P'
+      };
+
+      const localCands = new Map();
+      const remoteCands = new Map();
+
+      stats.forEach((report) => {
+        if (report.type === 'local-candidate') localCands.set(report.id, report);
+        if (report.type === 'remote-candidate') remoteCands.set(report.id, report);
+      });
+
+      stats.forEach((report) => {
+        if (report.type === 'inbound-rtp' && report.kind === 'video') {
+          result.width = report.frameWidth || 0;
+          result.height = report.frameHeight || 0;
+          result.fps = Math.round(report.framesPerSecond || 0);
+          result.framesDecoded = report.framesDecoded || 0;
+          result.bytesReceived = report.bytesReceived || 0;
+        }
+        if (report.type === 'candidate-pair' && report.state === 'succeeded' && report.nominated) {
+          const lc = localCands.get(report.localCandidateId);
+          const rc = remoteCands.get(report.remoteCandidateId);
+          if (lc?.candidateType === 'relay' || rc?.candidateType === 'relay') {
+            result.route = 'TURN';
+          } else if ((lc?.address || lc?.ip || '').includes(':')) {
+            result.route = 'IPv6';
+          } else {
+            result.route = 'P2P';
+          }
+        }
+      });
+
+      return result;
+    } catch {
+      return null;
     }
   }
 
@@ -441,7 +647,8 @@ class WebRTCManager {
     this.socket.emit('stop-stream');
 
     // Fecha todas as conexões de envio
-    this.sendConnections.forEach((pc) => {
+    this.sendConnections.forEach((pc, peerId) => {
+      this.clearDisconnectTimer(`send_${peerId}`);
       try { pc.close(); } catch {}
     });
     this.sendConnections.clear();
@@ -451,26 +658,29 @@ class WebRTCManager {
   }
 
   closeSendConnection(viewerPeerId) {
+    this.clearDisconnectTimer(`send_${viewerPeerId}`);
     const pc = this.sendConnections.get(viewerPeerId);
     if (pc) {
-      try { pc.close(); } catch {}
       this.sendConnections.delete(viewerPeerId);
+      try { pc.close(); } catch {}
     }
     this.iceCandidateQueues.delete(`send_${viewerPeerId}`);
   }
 
   closeReceiveConnection(streamerId) {
+    this.clearDisconnectTimer(`receive_${streamerId}`);
     const pc = this.receiveConnections.get(streamerId);
     if (pc) {
-      try { pc.close(); } catch {}
       this.receiveConnections.delete(streamerId);
+      try { pc.close(); } catch {}
     }
     this.iceCandidateQueues.delete(`receive_${streamerId}`);
   }
 
   destroy() {
     this.stopScreenShare();
-    this.receiveConnections.forEach((pc) => {
+    this.receiveConnections.forEach((pc, peerId) => {
+      this.clearDisconnectTimer(`receive_${peerId}`);
       try { pc.close(); } catch {}
     });
     this.receiveConnections.clear();

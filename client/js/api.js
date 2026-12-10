@@ -212,5 +212,32 @@ const API = {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erro ao excluir usuário.');
     return data;
+  },
+
+  async getIceServers() {
+    const fallback = {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' }
+      ],
+      hasTurn: false,
+      provider: 'stun-only'
+    };
+
+    try {
+      const res = await fetch(`${this.getServerUrl()}/api/ice-servers`, {
+        headers: this.getHeaders(),
+        signal: AbortSignal.timeout(4000)
+      });
+      if (!res.ok) return fallback;
+      const data = await res.json();
+      if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+        return data;
+      }
+      return fallback;
+    } catch {
+      return fallback;
+    }
   }
 };

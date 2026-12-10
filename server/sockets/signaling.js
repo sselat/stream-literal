@@ -101,7 +101,7 @@ function setupSignaling(io) {
     });
 
     // Disconnect
-    socket.on('disconnect', () => {
+    socket.on('disconnect', (reason) => {
       const peer = activePeers.get(socket.id);
       if (peer) {
         if (peer.isStreaming) {
@@ -111,7 +111,7 @@ function setupSignaling(io) {
           });
         }
         activePeers.delete(socket.id);
-        console.log(`🔌 [DESCONECTADO] @${user.username} saiu da sala [socket: ${socket.id}]`);
+        console.log(`🔌 [DESCONECTADO] @${user.username} saiu da sala [socket: ${socket.id}] (motivo: ${reason || 'desconhecido'})`);
         io.emit('user-left', {
           peerId: socket.id,
           user
