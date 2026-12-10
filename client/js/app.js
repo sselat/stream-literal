@@ -601,6 +601,15 @@ document.addEventListener('DOMContentLoaded', () => {
     watchRemoteStream(peerId);
   }
 
+  let watchTimeoutTimer = null;
+
+  function clearWatchTimeout() {
+    if (watchTimeoutTimer) {
+      clearTimeout(watchTimeoutTimer);
+      watchTimeoutTimer = null;
+    }
+  }
+
   function watchRemoteStream(peerId) {
     const info = availableStreams.get(peerId);
     if (!info || !webrtc) return;
@@ -619,6 +628,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
+    clearWatchTimeout();
     pinnedPeerId = peerId;
     spotlightVideo.srcObject = null;
     spotlightStreamerName.textContent = '@' + (info.user?.username || 'usuário');
@@ -641,6 +651,18 @@ document.addEventListener('DOMContentLoaded', () => {
     );
 
     webrtc.watchStream(peerId);
+
+    // Timeout amigável caso o servidor host ou o transmissor ainda esteja na versão antiga (< 1.1.0)
+    watchTimeoutTimer = setTimeout(() => {
+      if (pinnedPeerId === peerId && !activeStreams.has(peerId) && !peerConnectionStates.has(peerId)) {
+        showSpotlightStatus(
+          'error',
+          `Sem resposta de @${info.user?.username || 'streamer'}`,
+          'O servidor host ou o transmissor pode ainda estar em uma versão anterior à v1.1. Atualize o servidor (git pull) e tente novamente.'
+        );
+      }
+    }, 10000);
+
     renderAvailableStreamsList();
     showControls();
     if (typeof TVMode !== 'undefined') TVMode.onStreamPinned(peerId, info.user);
@@ -648,6 +670,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function stopWatchingCurrentStream() {
     if (!pinnedPeerId || pinnedPeerId === socket?.id) return;
+    clearWatchTimeout();
     const targetId = pinnedPeerId;
 
     if (webrtc) {
@@ -670,6 +693,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function handleStreamAdded(peerId, stream, user) {
     console.log(`🎥 Stream conectada do peer: ${peerId}`);
+    if (pinnedPeerId === peerId) clearWatchTimeout();
     activeStreams.set(peerId, { stream, user });
 
     if (peerId === socket?.id) {
@@ -739,6 +763,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function handleConnectionStateChanged(peerId, state, detail = {}) {
+    if (pinnedPeerId === peerId) clearWatchTimeout();
     peerConnectionStates.set(peerId, { state, detail });
     if (peerId !== pinnedPeerId) return;
 
@@ -966,6 +991,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function resetSpotlight() {
+    clearWatchTimeout();
     clearInterval(statsMonitorTimer);
     statsMonitorTimer = null;
     pinnedPeerId = null;
@@ -1017,9 +1043,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (watchers > 0) subParts.push(`👁️ ${watchers}`);
       }
 
-      const actionLabel = isSelf
-        ? (isWatching ? 'Sua tela' : 'Ver prévia')
-        : (isWatching ? 'Assistindo ✓' : 'Assistir');
+      const eyeTitle = isSelf
+        ? (isWatching ? 'Visualizando sua tela' : 'Ver prévia da sua tela')
+        : (isWatching ? `Assistindo @${username} — clique para parar` : `Assistir @${username}`);
 
       card.innerHTML = `
         <div class="stream-live-left">
@@ -1036,21 +1062,38 @@ document.addEventListener('DOMContentLoaded', () => {
           </div>
         </div>
         <div class="stream-live-actions">
-          <button type="button" class="stream-live-action-btn ${isWatching ? 'is-watching' : ''}">${actionLabel}</button>
-          ${!isSelf && isWatching ? '<button type="button" class="stream-live-leave-btn" title="Parar de assistir">&times;</button>' : ''}
+          <button type="button" class="stream-live-eye-btn ${isWatching ? 'is-watching' : ''}" title="${escapeHtml(eyeTitle)}" aria-label="${escapeHtml(eyeTitle)}">
+            <svg class="icon-eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>
+              <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
+              <line x1="1" y1="1" x2="23" y2="23"></line>
+            </svg>
+            <svg class="icon-eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+              <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+          </button>
         </div>
       `;
 
-      const leaveBtn = card.querySelector('.stream-live-leave-btn');
-      if (leaveBtn) {
-        leaveBtn.addEventListener('click', (e) => {
+      const eyeBtn = card.querySelector('.stream-live-eye-btn');
+      if (eyeBtn) {
+        eyeBtn.addEventListener('click', (e) => {
           e.stopPropagation();
-          stopWatchingCurrentStream();
+          if (!isSelf && isWatching) {
+            stopWatchingCurrentStream();
+          } else {
+            selectStreamToWatch(peerId);
+          }
         });
       }
 
       card.addEventListener('click', () => {
-        selectStreamToWatch(peerId);
+        if (!isSelf && isWatching) {
+          stopWatchingCurrentStream();
+        } else {
+          selectStreamToWatch(peerId);
+        }
       });
 
       streamsThumbnailsContainer.appendChild(card);
@@ -1610,7 +1653,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // VERSÃO DO APP E NOTIFICAÇÃO DO ATUALIZADOR (TAURI)
   // ========================================================
   async function initAppVersion() {
-    let ver = 'v1.1.0';
+    let ver = 'v1.1.1';
     try {
       if (window.__TAURI__ && window.__TAURI__.core) {
         const nativeVer = await window.__TAURI__.core.invoke('get_app_version');

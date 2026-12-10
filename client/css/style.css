@@ -770,11 +770,13 @@ body {
 .live-pill {
   background-color: var(--danger);
   color: #fff;
-  padding: 2px 8px;
+  padding: 2px 7px;
   border-radius: var(--radius-full);
-  font-size: 0.65rem;
+  font-size: 0.62rem;
   font-weight: 700;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  flex-shrink: 0;
   animation: pulseLive 2s infinite;
 }
 
@@ -2986,57 +2988,75 @@ body.is-fullscreen .main-header,
   flex-shrink: 0;
 }
 
-.stream-live-action-btn {
-  padding: 6px 12px;
-  border-radius: var(--radius-full);
-  font-size: 0.74rem;
-  font-weight: 700;
-  font-family: inherit;
-  border: 1px solid rgba(99, 102, 241, 0.5);
-  background: rgba(99, 102, 241, 0.22);
-  color: #e0e7ff;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.stream-live-card:hover .stream-live-action-btn {
-  background: var(--primary);
-  color: #fff;
-  border-color: var(--primary);
-}
-
-.stream-live-action-btn.is-watching {
-  background: rgba(16, 185, 129, 0.2);
-  border-color: rgba(16, 185, 129, 0.45);
-  color: #6ee7b7;
-}
-
-.stream-live-card:hover .stream-live-action-btn.is-watching {
-  background: rgba(16, 185, 129, 0.3);
-  color: #a7f3d0;
-  border-color: rgba(16, 185, 129, 0.7);
-}
-
-.stream-live-leave-btn {
-  width: 26px;
-  height: 26px;
+.stream-live-eye-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
   border-radius: 50%;
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  background: rgba(239, 68, 68, 0.14);
-  color: #fca5a5;
-  font-size: 0.85rem;
-  font-weight: 700;
+  border: 1px solid rgba(96, 165, 250, 0.42);
+  background: rgba(59, 130, 246, 0.14);
+  color: #60a5fa;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.2s ease;
+  flex-shrink: 0;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.15s ease;
 }
 
-.stream-live-leave-btn:hover {
-  background: #ef4444;
-  color: #fff;
-  border-color: #ef4444;
+.stream-live-eye-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Padrão (não assistindo): olho fechado azul */
+.stream-live-eye-btn .icon-eye-closed {
+  display: block;
+}
+
+.stream-live-eye-btn .icon-eye-open {
+  display: none;
+}
+
+/* Hover no card ou no botão (não assistindo): olho aberto azul */
+.stream-live-card:hover .stream-live-eye-btn:not(.is-watching),
+.stream-live-eye-btn:not(.is-watching):hover {
+  background: rgba(59, 130, 246, 0.28);
+  border-color: #60a5fa;
+  color: #93c5fd;
+  transform: scale(1.06);
+}
+
+.stream-live-card:hover .stream-live-eye-btn:not(.is-watching) .icon-eye-closed,
+.stream-live-eye-btn:not(.is-watching):hover .icon-eye-closed {
+  display: none;
+}
+
+.stream-live-card:hover .stream-live-eye-btn:not(.is-watching) .icon-eye-open,
+.stream-live-eye-btn:not(.is-watching):hover .icon-eye-open {
+  display: block;
+}
+
+/* Assistindo ativamente: olho aberto verde */
+.stream-live-eye-btn.is-watching {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #34d399;
+}
+
+.stream-live-eye-btn.is-watching .icon-eye-closed {
+  display: none;
+}
+
+.stream-live-eye-btn.is-watching .icon-eye-open {
+  display: block;
+}
+
+.stream-live-eye-btn.is-watching:hover {
+  background: rgba(16, 185, 129, 0.3);
+  border-color: #34d399;
+  color: #6ee7b7;
+  transform: scale(1.06);
 }
 
 /* Fundo estático elegante para cards de canal do Modo TV (substitui <video> oculto) */
@@ -3505,9 +3525,9 @@ body.no-screen-share .floating-dock-container {
     padding: 12px 14px;
   }
 
-  .stream-live-action-btn {
-    padding: 7px 14px;
-    font-size: 0.78rem;
+  .stream-live-eye-btn {
+    width: 40px;
+    height: 40px;
   }
 
   .members-section-header {
