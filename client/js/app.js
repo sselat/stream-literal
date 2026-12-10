@@ -22,6 +22,20 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnAdminModal = document.getElementById('btn-admin-modal');
   const btnOpenPasswordModal = document.getElementById('btn-open-password-modal');
 
+  // Elementos do Menu Lateral Mobile (Drawer)
+  const btnMobileMenu = document.getElementById('btn-mobile-menu');
+  const mobileDrawer = document.getElementById('mobile-drawer');
+  const mobileDrawerBackdrop = document.getElementById('mobile-drawer-backdrop');
+  const btnCloseMobileDrawer = document.getElementById('btn-close-mobile-drawer');
+  const mobileDrawerAvatar = document.getElementById('mobile-drawer-avatar');
+  const mobileDrawerUsername = document.getElementById('mobile-drawer-username');
+  const mobileDrawerRole = document.getElementById('mobile-drawer-role');
+  const btnMobileAdmin = document.getElementById('btn-mobile-admin');
+  const btnMobilePassword = document.getElementById('btn-mobile-password');
+  const btnMobileTv = document.getElementById('btn-mobile-tv');
+  const btnMobileReconnect = document.getElementById('btn-mobile-reconnect');
+  const btnMobileLogout = document.getElementById('btn-mobile-logout');
+
   // Elementos da Área Principal (Spotlight)
   const spotlightContainer = document.getElementById('spotlight-container');
   const spotlightEmpty = document.getElementById('spotlight-empty');
@@ -156,6 +170,78 @@ document.addEventListener('DOMContentLoaded', () => {
 
   setupDesktopRestrictions();
 
+  // Detecta se o dispositivo suporta compartilhamento de tela (oculta botão em celulares Android/iOS)
+  const isTouchDevice = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  function setupMobileCapabilityDetection() {
+    const ua = (navigator.userAgent || '').toLowerCase();
+    const isMobileUA = /android|iphone|ipad|ipod|windows phone|mobile/i.test(ua);
+    const hasDisplayMedia = Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
+    if (!API.isDesktopApp() && (!hasDisplayMedia || isMobileUA)) {
+      document.body.classList.add('no-screen-share');
+    }
+  }
+  setupMobileCapabilityDetection();
+
+  // ========================================================
+  // MENU LATERAL MOBILE (DRAWER)
+  // ========================================================
+  function openMobileDrawer() {
+    if (!mobileDrawer || !mobileDrawerBackdrop) return;
+    mobileDrawer.classList.add('open');
+    mobileDrawerBackdrop.classList.add('open');
+    mobileDrawerBackdrop.setAttribute('aria-hidden', 'false');
+  }
+
+  function closeMobileDrawer() {
+    if (!mobileDrawer || !mobileDrawerBackdrop) return;
+    mobileDrawer.classList.remove('open');
+    mobileDrawerBackdrop.classList.remove('open');
+    mobileDrawerBackdrop.setAttribute('aria-hidden', 'true');
+  }
+
+  if (btnMobileMenu) btnMobileMenu.addEventListener('click', openMobileDrawer);
+  if (btnCloseMobileDrawer) btnCloseMobileDrawer.addEventListener('click', closeMobileDrawer);
+  if (mobileDrawerBackdrop) mobileDrawerBackdrop.addEventListener('click', closeMobileDrawer);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && mobileDrawer?.classList.contains('open')) {
+      closeMobileDrawer();
+    }
+  });
+
+  if (btnMobileAdmin) {
+    btnMobileAdmin.addEventListener('click', () => {
+      closeMobileDrawer();
+      btnAdminModal?.click();
+    });
+  }
+  if (btnMobilePassword) {
+    btnMobilePassword.addEventListener('click', () => {
+      closeMobileDrawer();
+      btnOpenPasswordModal?.click();
+    });
+  }
+  if (btnMobileTv) {
+    btnMobileTv.addEventListener('click', () => {
+      closeMobileDrawer();
+      if (typeof TVMode !== 'undefined') TVMode.toggle();
+    });
+  }
+  if (btnMobileReconnect) {
+    btnMobileReconnect.addEventListener('click', async () => {
+      closeMobileDrawer();
+      showNotice('🔄 Reconectando à sala...', 'info');
+      if (btnRetryConnection) {
+        btnRetryConnection.click();
+      }
+    });
+  }
+  if (btnMobileLogout) {
+    btnMobileLogout.addEventListener('click', () => {
+      closeMobileDrawer();
+      btnLogout?.click();
+    });
+  }
+
   // ========================================================
   // INICIALIZAÇÃO E AUTENTICAÇÃO
   // ========================================================
@@ -179,16 +265,23 @@ document.addEventListener('DOMContentLoaded', () => {
     loginContainer.style.display = 'none';
     roomContainer.style.display = 'flex';
 
-    // Preenche dados do usuário logado
+    // Preenche dados do usuário logado (Desktop + Drawer Mobile)
+    const initials = currentUser.username.substring(0, 2).toUpperCase();
     userDisplayName.textContent = '@' + currentUser.username;
-    userAvatarInitials.textContent = currentUser.username.substring(0, 2).toUpperCase();
+    userAvatarInitials.textContent = initials;
+    if (mobileDrawerUsername) mobileDrawerUsername.textContent = '@' + currentUser.username;
+    if (mobileDrawerAvatar) mobileDrawerAvatar.textContent = initials;
     
     if (currentUser.is_admin) {
       userRoleBadge.textContent = 'Admin';
       btnAdminModal.style.display = 'inline-flex';
+      if (mobileDrawerRole) mobileDrawerRole.textContent = 'Administrador';
+      if (btnMobileAdmin) btnMobileAdmin.style.display = 'flex';
     } else {
       userRoleBadge.textContent = 'Membro';
       btnAdminModal.style.display = 'none';
+      if (mobileDrawerRole) mobileDrawerRole.textContent = 'Membro';
+      if (btnMobileAdmin) btnMobileAdmin.style.display = 'none';
     }
 
     updateStreamsEmptyNotice();
@@ -539,6 +632,7 @@ document.addEventListener('DOMContentLoaded', () => {
     spotlightEmpty.style.display = 'none';
     spotlightPlayerWrapper.style.display = 'flex';
     spotlightContainer.classList.add('has-active-spotlight');
+    document.body.classList.add('mobile-watching-active');
 
     showSpotlightStatus(
       'loading',
@@ -845,6 +939,7 @@ document.addEventListener('DOMContentLoaded', () => {
     spotlightEmpty.style.display = 'none';
     spotlightPlayerWrapper.style.display = 'flex';
     spotlightContainer.classList.add('has-active-spotlight');
+    document.body.classList.add('mobile-watching-active');
 
     if (isSelf || spotlightVideo.videoWidth > 0) {
       hideSpotlightStatus();
@@ -885,6 +980,7 @@ document.addEventListener('DOMContentLoaded', () => {
     spotlightPlayerWrapper.style.display = 'none';
     spotlightEmpty.style.display = 'flex';
     spotlightContainer.classList.remove('has-active-spotlight');
+    document.body.classList.remove('mobile-watching-active');
     updateEmptySpotlightState();
     if (typeof TVMode !== 'undefined') TVMode.onResetSpotlight();
   }
@@ -1046,22 +1142,45 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // Botão de Tela Cheia
-  btnSpotlightFullscreen.addEventListener('click', () => {
-    if (!document.fullscreenElement) {
-      spotlightPlayerWrapper.requestFullscreen().catch(err => {
-        console.error('Erro ao entrar em fullscreen:', err);
-      });
+  // Botão de Tela Cheia (com suporte a rotação paisagem Android e fallback iOS Safari)
+  btnSpotlightFullscreen.addEventListener('click', async () => {
+    const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    if (!isFs) {
+      try {
+        if (spotlightPlayerWrapper.requestFullscreen) {
+          await spotlightPlayerWrapper.requestFullscreen();
+          if (isTouchDevice && screen.orientation && typeof screen.orientation.lock === 'function') {
+            screen.orientation.lock('landscape').catch(() => {});
+          }
+        } else if (spotlightPlayerWrapper.webkitRequestFullscreen) {
+          spotlightPlayerWrapper.webkitRequestFullscreen();
+        } else if (spotlightVideo && typeof spotlightVideo.webkitEnterFullscreen === 'function') {
+          // iPhone / iOS Safari suporta fullscreen nativo apenas no elemento <video>
+          spotlightVideo.webkitEnterFullscreen();
+        }
+      } catch (err) {
+        if (spotlightVideo && typeof spotlightVideo.webkitEnterFullscreen === 'function') {
+          try { spotlightVideo.webkitEnterFullscreen(); } catch {}
+        } else {
+          console.error('Erro ao entrar em fullscreen:', err);
+        }
+      }
     } else {
-      document.exitFullscreen().catch(err => {
+      try {
+        if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        } else if (document.webkitExitFullscreen) {
+          document.webkitExitFullscreen();
+        }
+      } catch (err) {
         console.error('Erro ao sair de fullscreen:', err);
-      });
+      }
     }
   });
 
   // Atualização do ícone ao entrar/sair de fullscreen (inclusive via tecla ESC)
-  document.addEventListener('fullscreenchange', () => {
-    const isFullscreen = !!document.fullscreenElement;
+  function handleFullscreenChange() {
+    const isFullscreen = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
     document.body.classList.toggle('is-fullscreen', isFullscreen);
     if (isFullscreen) {
       iconFullscreenEnter.style.display = 'none';
@@ -1071,12 +1190,19 @@ document.addEventListener('DOMContentLoaded', () => {
       iconFullscreenEnter.style.display = 'block';
       iconFullscreenExit.style.display = 'none';
       btnSpotlightFullscreen.title = 'Tela Cheia';
+      if (isTouchDevice && screen.orientation && typeof screen.orientation.unlock === 'function') {
+        try { screen.orientation.unlock(); } catch {}
+      }
     }
-  });
+  }
+  document.addEventListener('fullscreenchange', handleFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
 
-  // Duplo clique no vídeo para alternar tela cheia de forma natural
+  // Duplo clique no vídeo (desktop) para alternar tela cheia de forma natural
   spotlightVideo.addEventListener('dblclick', () => {
-    btnSpotlightFullscreen.click();
+    if (!isTouchDevice) {
+      btnSpotlightFullscreen.click();
+    }
   });
 
   // Picture-in-Picture
@@ -1097,10 +1223,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // ========================================================
-  // CONTROLE AUTOMÁTICO DE VISIBILIDADE (AUTO-HIDE HOVER/IDLE)
+  // CONTROLE AUTOMÁTICO DE VISIBILIDADE (AUTO-HIDE HOVER/TOUCH)
   // ========================================================
   let hideControlsTimer = null;
-  const INACTIVITY_DELAY = 2500; // 2,5 segundos
+  const INACTIVITY_DELAY = isTouchDevice ? 3500 : 2500;
 
   function showControls() {
     spotlightPlayerWrapper.classList.add('user-active');
@@ -1108,10 +1234,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     clearTimeout(hideControlsTimer);
     hideControlsTimer = setTimeout(() => {
-      // Se o usuário estiver interagindo (mouse em cima dos controles ou arrastando o slider), mantém visível
       if (
         document.activeElement === spotlightVolumeSlider ||
-        spotlightControls.matches(':hover') ||
+        (!isTouchDevice && spotlightControls.matches(':hover')) ||
         spotlightControls.classList.contains('interacting')
       ) {
         return;
@@ -1131,19 +1256,47 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  spotlightPlayerWrapper.addEventListener('mousemove', showControls);
-  spotlightPlayerWrapper.addEventListener('mouseenter', showControls);
-  spotlightPlayerWrapper.addEventListener('mouseleave', hideControlsImmediately);
-  spotlightPlayerWrapper.addEventListener('click', showControls);
+  if (!isTouchDevice) {
+    spotlightPlayerWrapper.addEventListener('mousemove', showControls);
+    spotlightPlayerWrapper.addEventListener('mouseenter', showControls);
+    spotlightPlayerWrapper.addEventListener('mouseleave', hideControlsImmediately);
+    spotlightPlayerWrapper.addEventListener('click', showControls);
+  } else {
+    // Em telas touch (celular/tablet): toque no vídeo alterna visibilidade dos controles
+    spotlightPlayerWrapper.addEventListener('click', (e) => {
+      if (e.target.closest('.spotlight-controls') || e.target.closest('button') || e.target.closest('input')) {
+        showControls();
+        return;
+      }
+      if (spotlightPlayerWrapper.classList.contains('user-active')) {
+        clearTimeout(hideControlsTimer);
+        spotlightPlayerWrapper.classList.remove('user-active');
+      } else {
+        showControls();
+      }
+    });
+  }
 
-  // Evita esconder enquanto o usuário estiver arrastando a barra de volume
+  // Evita esconder enquanto o usuário estiver arrastando a barra de volume (mouse ou touch)
   spotlightVolumeSlider.addEventListener('mousedown', () => {
     spotlightControls.classList.add('interacting');
   });
+  spotlightVolumeSlider.addEventListener('touchstart', () => {
+    spotlightControls.classList.add('interacting');
+    clearTimeout(hideControlsTimer);
+  }, { passive: true });
   window.addEventListener('mouseup', () => {
-    spotlightControls.classList.remove('interacting');
-    showControls();
+    if (spotlightControls.classList.contains('interacting')) {
+      spotlightControls.classList.remove('interacting');
+      showControls();
+    }
   });
+  window.addEventListener('touchend', () => {
+    if (spotlightControls.classList.contains('interacting')) {
+      spotlightControls.classList.remove('interacting');
+      showControls();
+    }
+  }, { passive: true });
 
   // ========================================================
   // CONTROLE DE COMPARTILHAMENTO DE TELA
@@ -1276,6 +1429,11 @@ document.addEventListener('DOMContentLoaded', () => {
         liveBadge.className = 'member-streaming-badge';
         liveBadge.textContent = 'AO VIVO';
         li.appendChild(liveBadge);
+        li.style.cursor = 'pointer';
+        li.title = `Clique para assistir @${peer.user.username}`;
+        li.addEventListener('click', () => {
+          selectStreamToWatch(peer.socketId);
+        });
       }
 
       membersOnlineList.appendChild(li);
@@ -1452,7 +1610,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // VERSÃO DO APP E NOTIFICAÇÃO DO ATUALIZADOR (TAURI)
   // ========================================================
   async function initAppVersion() {
-    let ver = 'v1.0.6';
+    let ver = 'v1.1.0';
     try {
       if (window.__TAURI__ && window.__TAURI__.core) {
         const nativeVer = await window.__TAURI__.core.invoke('get_app_version');
@@ -1463,8 +1621,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const loginVerEl = document.getElementById('login-app-version');
     const sidebarVerEl = document.getElementById('sidebar-app-version');
+    const drawerVerEl = document.getElementById('mobile-drawer-version');
     if (loginVerEl) loginVerEl.textContent = ver;
     if (sidebarVerEl) sidebarVerEl.textContent = ver;
+    if (drawerVerEl) drawerVerEl.textContent = ver;
   }
 
   function handleUpdaterEvent(payload) {
@@ -1601,11 +1761,13 @@ document.addEventListener('DOMContentLoaded', () => {
     updateButtonsUI() {
       const loginText = document.getElementById('tv-mode-login-text');
       const navText = document.getElementById('tv-mode-nav-text');
+      const drawerTvText = document.getElementById('mobile-drawer-tv-text');
       const btnLoginTV = document.getElementById('btn-toggle-tv-mode-login');
       const btnNavTV = document.getElementById('btn-toggle-tv-mode');
 
       if (loginText) loginText.textContent = this.isTV ? 'Modo TV: Ativo ✓' : 'Modo TV';
       if (navText) navText.textContent = this.isTV ? 'Sair do Modo TV' : 'Modo TV';
+      if (drawerTvText) drawerTvText.textContent = this.isTV ? 'Sair do Modo TV' : 'Modo TV';
 
       if (btnLoginTV) {
         btnLoginTV.style.borderColor = this.isTV ? '#6366f1' : '';

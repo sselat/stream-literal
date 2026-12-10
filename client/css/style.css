@@ -1981,24 +1981,7 @@ body {
   line-height: 1.4;
 }
 
-/* Responsividade básica */
-@media (max-width: 768px) {
-  .main-stage {
-    flex-direction: column;
-  }
-  .sidebar-streams {
-    width: 100%;
-    height: 220px;
-    border-left: none;
-    border-top: 1px solid var(--border-color);
-  }
-  .bottom-helper-tip {
-    display: none;
-  }
-  .form-row {
-    flex-direction: column;
-  }
-}
+/* Regras de responsividade movidas para a seção dedicada Mobile v1.1.0 no final do arquivo */
 
 
 /* Clareia o ícone nativo de revelar senha do WebView2/Edge no tema escuro */
@@ -3079,4 +3062,560 @@ body.is-fullscreen .main-header,
   justify-content: center;
   box-shadow: 0 8px 24px rgba(99, 102, 241, 0.45);
   margin-bottom: 24px;
+}
+
+/* ========================================================
+   OCULTAR COMPARTILHAMENTO EM DISPOSITIVOS SEM SUPORTE (MOBILE)
+   ======================================================== */
+body.no-screen-share #btn-empty-start-share,
+body.no-screen-share .floating-dock-container {
+  display: none !important;
+}
+
+/* ========================================================
+   MENU LATERAL MOBILE (DRAWER) — BASE (OCULTO NO DESKTOP)
+   ======================================================== */
+.btn-mobile-menu {
+  display: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.btn-mobile-menu svg {
+  width: 20px;
+  height: 20px;
+}
+
+.btn-mobile-menu:active {
+  background: rgba(99, 102, 241, 0.25);
+  border-color: rgba(99, 102, 241, 0.5);
+}
+
+.mobile-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: rgba(2, 6, 23, 0.72);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+
+.mobile-drawer-backdrop.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mobile-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(300px, 84vw);
+  z-index: 910;
+  background: #0f172a;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: -16px 0 40px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: calc(16px + env(safe-area-inset-top, 0px)) 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(100%);
+  visibility: hidden;
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.28s;
+}
+
+.mobile-drawer.open {
+  transform: translateX(0);
+  visibility: visible;
+}
+
+.mobile-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.mobile-drawer-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mobile-drawer-avatar {
+  width: 40px;
+  height: 40px;
+  font-size: 0.9rem;
+  flex-shrink: 0;
+}
+
+.mobile-drawer-user-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mobile-drawer-username {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mobile-drawer-role {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #818cf8;
+}
+
+.btn-close-mobile-drawer {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  font-size: 1.4rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.mobile-drawer-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mobile-drawer-item {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  color: #f1f5f9;
+  font-size: 0.9rem;
+  font-weight: 600;
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.mobile-drawer-item svg {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+  color: #a5b4fc;
+}
+
+.mobile-drawer-item:active {
+  background: rgba(99, 102, 241, 0.22);
+  border-color: rgba(99, 102, 241, 0.45);
+}
+
+.mobile-drawer-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.mobile-drawer-logout {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.32);
+  color: #fca5a5;
+}
+
+.mobile-drawer-logout svg {
+  color: #f87171;
+}
+
+.mobile-drawer-logout:active {
+  background: rgba(239, 68, 68, 0.3);
+}
+
+.mobile-drawer-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  padding: 0 2px;
+}
+
+/* ========================================================
+   LAYOUT MOBILE RESPONSIVO (v1.1.0 — RETRATO <= 768px)
+   ======================================================== */
+@media (max-width: 768px) {
+  .app-layout {
+    height: 100dvh;
+    min-height: 100dvh;
+    overflow: hidden;
+  }
+
+  /* Barra superior minimalista: Logo + Status + Hambúrguer */
+  .top-nav {
+    height: 54px;
+    padding: 0 12px;
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .nav-left {
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .brand-title {
+    font-size: 0.95rem;
+  }
+
+  .nav-logo-capsule {
+    width: 30px;
+    height: 30px;
+  }
+
+  .room-indicator {
+    padding: 3px 8px;
+    font-size: 0.72rem;
+    gap: 5px;
+  }
+
+  /* Oculta ações de desktop na barra superior e mostra o botão ☰ */
+  .nav-right > #btn-admin-modal,
+  .nav-right > #btn-open-password-modal,
+  .nav-right > .user-chip,
+  .nav-right > #btn-toggle-tv-mode,
+  .nav-right > #btn-logout {
+    display: none !important;
+  }
+
+  .btn-mobile-menu {
+    display: inline-flex;
+  }
+
+  /* Banner offline compacto */
+  .offline-content {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  .offline-desc {
+    display: none;
+  }
+
+  /* Palco vertical: Player 16:9 fixo no topo + Lista rolável abaixo */
+  .main-stage {
+    flex-direction: column;
+    height: calc(100dvh - 54px);
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .spotlight-container {
+    flex: 0 0 auto;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    min-height: 205px;
+    max-height: 44dvh;
+    padding: 0;
+    background: #000;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  /* Estado vazio compacto dentro do espaço 16:9 */
+  .spotlight-empty-state {
+    padding: 14px 18px;
+    gap: 6px;
+  }
+
+  .empty-halo-glow {
+    width: 160px;
+    height: 160px;
+  }
+
+  .empty-icon-card {
+    width: 44px;
+    height: 44px;
+    margin-bottom: 2px;
+    border-radius: 14px;
+  }
+
+  .empty-icon-card svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .empty-title {
+    font-size: 0.98rem;
+    margin: 0;
+  }
+
+  .empty-desc {
+    font-size: 0.78rem;
+    margin: 0;
+    max-width: 310px;
+    line-height: 1.35;
+  }
+
+  .btn-empty-cta {
+    margin-top: 6px;
+    padding: 8px 16px;
+    font-size: 0.82rem;
+  }
+
+  /* Player de vídeo ocupando 100% da caixa 16:9 sem bordas */
+  .spotlight-player-wrapper {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+    border: none;
+  }
+
+  .spotlight-overlay-top {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    gap: 6px;
+  }
+
+  .streamer-badge {
+    padding: 4px 10px;
+    font-size: 0.76rem;
+    gap: 6px;
+    max-width: 100%;
+  }
+
+  .quality-badge {
+    font-size: 0.68rem;
+    padding: 2px 6px;
+  }
+
+  .stream-indicators {
+    display: none;
+  }
+
+  /* Controles touch amigáveis na base do player */
+  .spotlight-controls {
+    bottom: 8px;
+    left: 8px;
+    right: 8px;
+    justify-content: space-between;
+    padding: 5px 10px;
+    gap: 8px;
+    border-radius: 16px;
+  }
+
+  .controls-divider {
+    display: none;
+  }
+
+  .control-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  #spotlight-volume-slider {
+    width: 76px;
+  }
+
+  .spotlight-unmute-prompt {
+    top: auto;
+    bottom: 62px;
+    padding: 9px 16px;
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+
+  .spotlight-status-card {
+    padding: 14px 16px;
+    max-width: 90%;
+  }
+
+  .spotlight-status-card h3 {
+    font-size: 0.9rem;
+  }
+
+  .spotlight-status-card p {
+    font-size: 0.76rem;
+  }
+
+  /* Oculta marcador lateral de desktop e dock compacto se tela estreita no PC */
+  .edge-panel-tab {
+    display: none !important;
+  }
+
+  .floating-dock-container {
+    bottom: 58px;
+  }
+
+  /* Lista de transmissões e membros ocupa o restante da tela com rolagem */
+  .sidebar-streams,
+  .sidebar-streams.sidebar-collapsed {
+    flex: 1 1 auto;
+    width: 100% !important;
+    min-width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 0;
+    opacity: 1 !important;
+    transform: none !important;
+    pointer-events: auto !important;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    border-left: none;
+    border-top: none;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .sidebar-header {
+    padding: 12px 14px 8px;
+  }
+
+  .streams-section-container {
+    padding: 6px 14px 10px;
+  }
+
+  .stream-live-card {
+    padding: 12px 14px;
+  }
+
+  .stream-live-action-btn {
+    padding: 7px 14px;
+    font-size: 0.78rem;
+  }
+
+  .members-section-header {
+    padding: 10px 14px 6px;
+  }
+
+  .members-list {
+    padding: 0 14px 12px;
+  }
+
+  .member-item {
+    min-height: 42px;
+  }
+
+  .sidebar-footer {
+    display: none;
+  }
+
+  /* Tela de login e modais adaptados para celular */
+  .auth-wrapper {
+    padding: 16px;
+    align-items: center;
+  }
+
+  .auth-card {
+    width: 100%;
+    max-width: 100%;
+    padding: 24px 20px;
+  }
+
+  .login-version-tag {
+    bottom: 10px;
+    right: 12px;
+  }
+
+  .modal-card {
+    width: calc(100% - 24px);
+    max-width: 100% !important;
+    max-height: 88dvh;
+    overflow-y: auto;
+  }
+
+  .form-row {
+    flex-direction: column;
+  }
+
+  .users-table-wrapper {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .toast-notice {
+    left: 12px;
+    right: 12px;
+    transform: translateY(-20px);
+    max-width: none;
+    width: auto;
+    text-align: center;
+  }
+
+  .toast-notice.toast-show {
+    transform: translateY(0);
+  }
+}
+
+/* Muito estreito (ex.: <= 380px): esconde texto longo de status no header */
+@media (max-width: 390px) {
+  #room-status-text {
+    display: none;
+  }
+  .room-indicator {
+    padding: 5px;
+  }
+}
+
+/* ========================================================
+   MOBILE PAISAGEM (CELULAR DEITADO) — TELA CHEIA AUTOMÁTICA
+   ======================================================== */
+@media (max-height: 500px) and (pointer: coarse) {
+  .app-layout {
+    height: 100dvh;
+  }
+
+  body.mobile-watching-active .top-nav,
+  body.mobile-watching-active .sidebar-streams,
+  body.mobile-watching-active .edge-panel-tab,
+  body.mobile-watching-active .floating-dock-container {
+    display: none !important;
+  }
+
+  body.mobile-watching-active .main-stage {
+    height: 100dvh;
+    flex-direction: column;
+  }
+
+  body.mobile-watching-active .spotlight-container {
+    flex: 1 1 100%;
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    min-height: 0;
+    aspect-ratio: auto;
+    border-bottom: none;
+  }
+
+  body.mobile-watching-active .spotlight-controls {
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    right: calc(16px + env(safe-area-inset-right, 0px));
+  }
 }

@@ -2,15 +2,15 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Stream Literal — Compartilhamento de Tela Privado</title>
   <link rel="icon" type="image/png" href="assets/logo.png">
-  <link rel="stylesheet" href="css/style.css?v=1.0.6">
+  <link rel="stylesheet" href="css/style.css?v=1.1.0">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <!-- Socket.io client local bundle -->
-  <script src="js/socket.io.min.js?v=1.0.6"></script>
+  <script src="js/socket.io.min.js?v=1.1.0"></script>
   <!-- Detecção Imediata de Smart TV (Executa antes da renderização) -->
   <script>
     (function() {
@@ -81,7 +81,7 @@
 
     <!-- Tag da versão no canto inferior direito da tela de login -->
     <div class="login-version-tag">
-      <span class="app-version-badge" id="login-app-version">v1.0.6</span>
+      <span class="app-version-badge" id="login-app-version">v1.1.0</span>
     </div>
   </div>
 
@@ -143,6 +143,15 @@
             <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
             <polyline points="16 17 21 12 16 7"></polyline>
             <line x1="21" y1="12" x2="9" y2="12"></line>
+          </svg>
+        </button>
+
+        <!-- Botão de Menu Lateral (visível apenas no layout mobile) -->
+        <button id="btn-mobile-menu" class="btn-mobile-menu" type="button" title="Abrir menu" aria-label="Abrir menu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
           </svg>
         </button>
       </div>
@@ -404,11 +413,81 @@
 
         <!-- Rodapé do menu lateral com versão do app -->
         <div class="sidebar-footer">
-          <span class="app-version-badge" id="sidebar-app-version">v1.0.6</span>
+          <span class="app-version-badge" id="sidebar-app-version">v1.1.0</span>
         </div>
       </aside>
 
     </main>
+
+    <!-- ================= MENU LATERAL MOBILE (DRAWER) ================= -->
+    <div id="mobile-drawer-backdrop" class="mobile-drawer-backdrop" aria-hidden="true"></div>
+    <aside id="mobile-drawer" class="mobile-drawer" aria-label="Menu de navegação">
+      <div class="mobile-drawer-top">
+        <div class="mobile-drawer-header">
+          <div class="mobile-drawer-user">
+            <div class="avatar-small mobile-drawer-avatar" id="mobile-drawer-avatar">--</div>
+            <div class="mobile-drawer-user-info">
+              <span class="mobile-drawer-username" id="mobile-drawer-username">Carregando...</span>
+              <span class="mobile-drawer-role" id="mobile-drawer-role">Membro</span>
+            </div>
+          </div>
+          <button id="btn-close-mobile-drawer" class="btn-close-mobile-drawer" type="button" aria-label="Fechar menu">&times;</button>
+        </div>
+
+        <nav class="mobile-drawer-nav">
+          <button id="btn-mobile-admin" class="mobile-drawer-item" type="button" style="display: none;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+              <circle cx="8.5" cy="7.5" r="4"></circle>
+              <line x1="20" y1="8" x2="20" y2="14"></line>
+              <line x1="23" y1="11" x2="17" y2="11"></line>
+            </svg>
+            <span>Gerenciar Usuários</span>
+          </button>
+
+          <button id="btn-mobile-password" class="mobile-drawer-item" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+            <span>Alterar Senha</span>
+          </button>
+
+          <button id="btn-mobile-tv" class="mobile-drawer-item" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="2" y="7" width="20" height="15" rx="2" ry="2"></rect>
+              <polyline points="17 2 12 7 7 2"></polyline>
+            </svg>
+            <span id="mobile-drawer-tv-text">Modo TV</span>
+          </button>
+
+          <button id="btn-mobile-reconnect" class="mobile-drawer-item" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M23 4v6h-6"></path>
+              <path d="M1 20v-6h6"></path>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+            </svg>
+            <span>Reconectar Sala</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="mobile-drawer-footer">
+        <button id="btn-mobile-logout" class="mobile-drawer-item mobile-drawer-logout" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+            <polyline points="16 17 21 12 16 7"></polyline>
+            <line x1="21" y1="12" x2="9" y2="12"></line>
+          </svg>
+          <span>Sair da Conta</span>
+        </button>
+
+        <div class="mobile-drawer-meta">
+          <span>Stream Literal</span>
+          <span class="app-version-badge" id="mobile-drawer-version">v1.1.0</span>
+        </div>
+      </div>
+    </aside>
 
   </div>
 
@@ -496,7 +575,7 @@
         <span class="updater-modal-icon">🚀</span>
       </div>
       <h2 id="updater-modal-title">Atualização Pronta!</h2>
-      <p id="updater-modal-message">O Stream Literal foi atualizado para a versão <strong id="updater-modal-ver">v1.0.6</strong>.</p>
+      <p id="updater-modal-message">O Stream Literal foi atualizado para a versão <strong id="updater-modal-ver">v1.1.0</strong>.</p>
       
       <div class="updater-countdown-container" id="updater-countdown-container">
         <p class="updater-countdown-text">Reiniciando automaticamente em <strong id="updater-countdown-num">6</strong> segundos...</p>
@@ -512,10 +591,10 @@
   </div>
 
   <!-- Scripts da aplicação -->
-  <script src="js/config.js?v=1.0.6"></script>
-  <script src="js/api.js?v=1.0.6"></script>
-  <script src="js/audio_bridge.js?v=1.0.6"></script>
-  <script src="js/webrtc.js?v=1.0.6"></script>
-  <script src="js/app.js?v=1.0.6"></script>
+  <script src="js/config.js?v=1.1.0"></script>
+  <script src="js/api.js?v=1.1.0"></script>
+  <script src="js/audio_bridge.js?v=1.1.0"></script>
+  <script src="js/webrtc.js?v=1.1.0"></script>
+  <script src="js/app.js?v=1.1.0"></script>
 </body>
 </html>
