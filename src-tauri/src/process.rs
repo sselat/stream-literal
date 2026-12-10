@@ -700,8 +700,20 @@ mod tests {
                 "- [{}] {} ({}) | PID: {}",
                 app.icon_hint, app.name, app.exe_name, app.pid
             );
+            let low = app.exe_name.to_lowercase();
+            assert_ne!(low, "stream-literal.exe", "Nunca deve listar o próprio app");
+            assert_ne!(low, "msedgewebview2.exe", "Nunca deve listar o WebView2");
         }
         println!("==============================================\n");
-        assert!(!apps.is_empty(), "Should find active running processes");
+
+        // Validações determinísticas que funcionam também em runners CI headless (sem placa de som ou navegador aberto)
+        let own_pid = std::process::id();
+        assert!(
+            get_exe_name_for_pid(own_pid).is_some(),
+            "Deve resolver o nome do executável do processo atual"
+        );
+        let (target_exe, target_pid) = find_default_exclusion_target();
+        assert!(target_pid > 0, "Alvo padrão de exclusão deve ter PID válido");
+        assert!(!target_exe.is_empty(), "Alvo padrão de exclusão deve ter nome");
     }
 }
