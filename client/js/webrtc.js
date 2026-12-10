@@ -38,6 +38,9 @@ class WebRTCManager {
     // Filas de ICE Candidates: connectionKey -> [candidate]
     this.iceCandidateQueues = new Map();
 
+    // Timers para ocultar barra nativa do Chromium após iniciar captura no Desktop
+    this.hideBarTimers = [];
+
     this.hasTurn = false;
     this.iceLoadedAt = 0;
     this.rtcConfig = {
@@ -109,16 +112,28 @@ class WebRTCManager {
         }
       }
 
-      // Dentro de H.264, prioriza packetization-mode=1 e perfis com ampla aceleração por hardware
+      // Dentro de H.264, prioriza High Profile (6400xx) e Main Profile (4d00xx) + Level >= 4.2
+      // para ativar aceleração por GPU (NVENC/AMF/QuickSync) sem o teto de 720p30 do 42e01f (Level 3.1)
       h264.sort((a, b) => {
         const fa = (a.sdpFmtpLine || '').toLowerCase();
         const fb = (b.sdpFmtpLine || '').toLowerCase();
         const score = (f) => {
           let s = 0;
-          if (f.includes('packetization-mode=1')) s += 4;
-          if (f.includes('profile-level-id=42e0')) s += 3; // Constrained Baseline (compatível com tudo)
-          if (f.includes('profile-level-id=6400')) s += 2; // High profile
-          if (f.includes('profile-level-id=4d00')) s += 1; // Main profile
+          if (f.includes('packetization-mode=1')) s += 20;
+          if (f.includes('profile-level-id=6400') || f.includes('profile-level-id=640c')) s += 12; // High Profile (GPU HW)
+          else if (f.includes('profile-level-id=4d00')) s += 8;                                    // Main Profile (GPU HW)
+          else if (f.includes('profile-level-id=42e0')) s += 4;                                    // Constrained Baseline
+          else if (f.includes('profile-level-id=4200')) s += 2;                                    // Baseline
+
+          // Extrai o nível H.264 (últimos 2 dígitos hex de profile-level-id=XXXXLL):
+          // ex.: 2a = 42 (Level 4.2 = 1080p60), 28 = 40 (Level 4.0), 1f = 31 (Level 3.1 = 720p30)
+          const levelMatch = f.match(/profile-level-id=[0-9a-f]{4}([0-9a-f]{2})/);
+          if (levelMatch) {
+            const levelNum = parseInt(levelMatch[1], 16);
+            if (!Number.isNaN(levelNum)) {
+              s += Math.min(levelNum, 60) * 0.1;
+            }
+          }
           return s;
         };
         return score(fb) - score(fa);
@@ -155,17 +170,35 @@ class WebRTCManager {
       }
       params.encodings[0].maxBitrate = 8_000_000;
       params.encodings[0].maxFramerate = 60;
+      params.encodings[0].scaleResolutionDownBy = 1.0;
+      params.encodings[0].priority = 'high';
+      params.encodings[0].networkPriority = 'high';
       params.degradationPreference = 'balanced';
       await videoSender.setParameters(params);
-    } catch (pErr) {
-      console.warn('[WebRTC] Parâmetros de sender de vídeo:', pErr);
+    } catch (_pErr) {
+      // Fallback sem priority/networkPriority caso o navegador não suporte esses campos
+      try {
+        const params = videoSender.getParameters();
+        if (!params.encodings || params.encodings.length === 0) {
+          params.encodings = [{}];
+        }
+        params.encodings[0].maxBitrate = 8_000_000;
+        params.encodings[0].maxFramerate = 60;
+        params.encodings[0].scaleResolutionDownBy = 1.0;
+        params.degradationPreference = 'balanced';
+        await videoSender.setParameters(params);
+      } catch (pErr2) {
+        console.warn('[WebRTC] Parâmetros de sender de vídeo:', pErr2);
+      }
     }
   }
 
   /**
-   * Insere b=AS e b=TIAS na seção de vídeo do SDP após a linha c= (RFC 4566).
+   * Insere b=AS / b=TIAS na seção de vídeo (RFC 4566) e injeta x-google-start-bitrate /
+   * x-google-min-bitrate / x-google-max-bitrate no a=fmtp dos codecs de vídeo (H264/VP9/VP8/AV1)
+   * para eliminar o início borrado (300 kbps padrão do GCC) ao abrir ou trocar de stream.
    */
-  applyVideoBandwidthSdp(sdp, maxKbps = 8000) {
+  applyVideoBandwidthSdp(sdp, maxKbps = 8000, startKbps = 4000, minKbps = 1500) {
     if (!sdp) return sdp;
     const maxBps = maxKbps * 1000;
     const sections = sdp.split(/\r?\nm=/);
@@ -173,13 +206,59 @@ class WebRTCManager {
     for (let i = 1; i < sections.length; i++) {
       if (!sections[i].startsWith('video ')) continue;
 
-      const lines = sections[i].split(/\r?\n/).filter((line) => {
+      let lines = sections[i].split(/\r?\n/).filter((line) => {
         return !line.startsWith('b=AS:') && !line.startsWith('b=TIAS:');
       });
 
       const cIndex = lines.findIndex((line) => line.startsWith('c='));
       const insertAt = cIndex !== -1 ? cIndex + 1 : 1;
       lines.splice(insertAt, 0, `b=AS:${maxKbps}`, `b=TIAS:${maxBps}`);
+
+      // Identifica os payload types dos codecs reais de vídeo (ignora rtx/red/ulpfec)
+      const videoPts = [];
+      for (const line of lines) {
+        const m = line.match(/^a=rtpmap:(\d+)\s+(H264|VP9|VP8|AV1)\/90000/i);
+        if (m) videoPts.push(m[1]);
+      }
+
+      const bitrateTokens = {
+        'x-google-start-bitrate': String(startKbps),
+        'x-google-min-bitrate': String(minKbps),
+        'x-google-max-bitrate': String(maxKbps)
+      };
+
+      for (const pt of videoPts) {
+        const fmtpPrefix = `a=fmtp:${pt} `;
+        const fmtpIdx = lines.findIndex((l) => l.startsWith(fmtpPrefix));
+        if (fmtpIdx !== -1) {
+          const rawParams = lines[fmtpIdx].slice(fmtpPrefix.length);
+          const pairs = new Map();
+          rawParams.split(';').forEach((part) => {
+            const trimmed = part.trim();
+            if (!trimmed) return;
+            const eq = trimmed.indexOf('=');
+            if (eq !== -1) {
+              pairs.set(trimmed.slice(0, eq).trim(), trimmed.slice(eq + 1).trim());
+            } else {
+              pairs.set(trimmed, null);
+            }
+          });
+          Object.entries(bitrateTokens).forEach(([k, v]) => pairs.set(k, v));
+          const serialized = Array.from(pairs.entries())
+            .map(([k, v]) => (v === null ? k : `${k}=${v}`))
+            .join(';');
+          lines[fmtpIdx] = `${fmtpPrefix}${serialized}`;
+        } else {
+          const rtpIdx = lines.findIndex((l) => l.startsWith(`a=rtpmap:${pt} `));
+          if (rtpIdx !== -1) {
+            const serialized = Object.entries(bitrateTokens)
+              .map(([k, v]) => `${k}=${v}`)
+              .join(';');
+            lines.splice(rtpIdx + 1, 0, `${fmtpPrefix}${serialized}`);
+          }
+        }
+      }
+
       sections[i] = lines.join('\r\n');
     }
 
@@ -399,6 +478,9 @@ class WebRTCManager {
         this.stopScreenShare();
       };
     }
+
+    // No App Desktop, agenda a ocultação da barra flutuante nativa do Chromium (tela, barra de tarefas e Alt+Tab)
+    this.scheduleHideShareBar();
 
     // 2. Se estiver no App Desktop e o usuário marcou a opção de transmitir som:
     const isDesktop = typeof API !== 'undefined' && API.isDesktopApp() && window.AudioBridge?.isSupported();
@@ -831,9 +913,90 @@ class WebRTCManager {
     }
   }
 
+  clearHideShareBarTimers() {
+    while (this.hideBarTimers.length > 0) {
+      clearTimeout(this.hideBarTimers.pop());
+    }
+  }
+
+  /**
+   * Oculta a barra flutuante nativa do Chromium/WebView2 ("está compartilhando sua tela")
+   * tanto da tela quanto da Barra de Tarefas e Alt+Tab no Windows Desktop.
+   */
+  scheduleHideShareBar() {
+    this.clearHideShareBarTimers();
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== 'function') return;
+
+    const delays = [150, 500, 1200, 2500, 4500];
+    delays.forEach((delay) => {
+      const id = setTimeout(() => {
+        if (!this.isSharingScreen) return;
+        invoke('hide_screen_share_bar').catch(() => {});
+      }, delay);
+      this.hideBarTimers.push(id);
+    });
+  }
+
+  /**
+   * Retorna métricas reais de envio (encoder GPU vs CPU, qualityLimitationReason, FPS e codec)
+   * da primeira conexão de envio ativa do streamer.
+   */
+  async getSendStats() {
+    let activePc = null;
+    for (const pc of this.sendConnections.values()) {
+      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+        activePc = pc;
+        break;
+      }
+      if (!activePc) activePc = pc;
+    }
+    if (!activePc) return null;
+
+    try {
+      const stats = await activePc.getStats();
+      const result = {
+        width: 0,
+        height: 0,
+        fps: 0,
+        codec: '',
+        profile: '',
+        encoder: '',
+        limitation: 'none',
+        viewers: this.sendConnections.size
+      };
+
+      const codecs = new Map();
+      let videoCodecId = null;
+
+      stats.forEach((report) => {
+        if (report.type === 'codec') codecs.set(report.id, report);
+        else if (report.type === 'outbound-rtp' && report.kind === 'video') {
+          result.width = report.frameWidth || 0;
+          result.height = report.frameHeight || 0;
+          result.fps = Math.round(report.framesPerSecond || 0);
+          result.encoder = report.encoderImplementation || '';
+          result.limitation = report.qualityLimitationReason || 'none';
+          videoCodecId = report.codecId || null;
+        }
+      });
+
+      if (videoCodecId && codecs.has(videoCodecId)) {
+        const c = codecs.get(videoCodecId);
+        result.codec = (c.mimeType || '').replace(/^video\//i, '').toUpperCase();
+        const profMatch = (c.sdpFmtpLine || '').match(/profile-level-id=([0-9a-fA-F]+)/);
+        if (profMatch) result.profile = profMatch[1].toLowerCase();
+      }
+
+      return result;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Retorna métricas reais da stream recebida lendo exclusivamente transport.selectedCandidatePairId
-   * (elimina oscilação falsa entre P2P e TURN) + codec negociado e RTT.
+   * (elimina oscilação falsa entre P2P e TURN) + codec/profile, decoder e RTT.
    */
   async getReceiveStats(streamerId) {
     const pc = this.receiveConnections.get(streamerId);
@@ -850,6 +1013,8 @@ class WebRTCManager {
         bytesReceived: 0,
         route: 'P2P',
         codec: '',
+        profile: '',
+        decoder: '',
         rttMs: null
       };
 
@@ -873,13 +1038,16 @@ class WebRTCManager {
           result.fps = Math.round(report.framesPerSecond || 0);
           result.framesDecoded = report.framesDecoded || 0;
           result.bytesReceived = report.bytesReceived || 0;
+          result.decoder = report.decoderImplementation || '';
           videoCodecId = report.codecId || null;
         }
       });
 
       if (videoCodecId && codecs.has(videoCodecId)) {
-        const mime = codecs.get(videoCodecId).mimeType || '';
-        result.codec = mime.replace(/^video\//i, '').toUpperCase();
+        const c = codecs.get(videoCodecId);
+        result.codec = (c.mimeType || '').replace(/^video\//i, '').toUpperCase();
+        const profMatch = (c.sdpFmtpLine || '').match(/profile-level-id=([0-9a-fA-F]+)/);
+        if (profMatch) result.profile = profMatch[1].toLowerCase();
       }
 
       // Usa exclusivamente o par selecionado pelo transporte (com fallback seguro se ausente)
@@ -919,6 +1087,7 @@ class WebRTCManager {
   // ========================================================
 
   stopScreenShare() {
+    this.clearHideShareBarTimers();
     if (window.AudioBridge?.isCapturing) {
       window.AudioBridge.stop();
     }

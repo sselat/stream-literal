@@ -856,11 +856,36 @@ document.addEventListener('DOMContentLoaded', () => {
       if (isSelf) {
         const vt = spotlightVideo.srcObject.getVideoTracks()[0];
         const st = vt?.getSettings ? vt.getSettings() : {};
-        const w = st.width || vw;
-        const h = st.height || vh;
-        const fps = Math.round(st.frameRate || 0);
-        const label = h ? `${h}p${fps ? ' • ' + fps + ' FPS' : ''}` : 'Transmitindo';
-        if (spotlightQualityBadge) spotlightQualityBadge.textContent = label;
+        const capW = st.width || vw;
+        const capH = st.height || vh;
+        const capFps = Math.round(st.frameRate || 0);
+
+        const sendStats = webrtc && typeof webrtc.getSendStats === 'function'
+          ? await webrtc.getSendStats()
+          : null;
+
+        if (sendStats && sendStats.height > 0) {
+          const resLabel = (sendStats.width === 1920 && sendStats.height === 1080) ? '1080p'
+            : (sendStats.width === 1280 && sendStats.height === 720) ? '720p'
+            : `${sendStats.width}×${sendStats.height}`;
+          const fpsPart = sendStats.fps > 0 ? ` • ${sendStats.fps} FPS` : '';
+          const tip = [
+            sendStats.codec ? `Codec: ${sendStats.codec}${sendStats.profile ? ` (${sendStats.profile})` : ''}` : null,
+            sendStats.encoder ? `Encoder: ${sendStats.encoder}` : null,
+            `Limite: ${sendStats.limitation || 'none'}`,
+            capFps ? `Captura: ${capFps} FPS` : null
+          ].filter(Boolean).join(' • ');
+          if (spotlightQualityBadge) {
+            spotlightQualityBadge.textContent = `${resLabel}${fpsPart}`;
+            spotlightQualityBadge.title = tip;
+          }
+        } else {
+          const label = capH ? `${capH}p${capFps ? ' • ' + capFps + ' FPS' : ''}` : 'Transmitindo';
+          if (spotlightQualityBadge) {
+            spotlightQualityBadge.textContent = label;
+            spotlightQualityBadge.title = `Aguardando espectador • Captura: ${capW}×${capH}${capFps ? ` @ ${capFps} FPS` : ''}`;
+          }
+        }
         return;
       }
 
@@ -878,7 +903,8 @@ document.addEventListener('DOMContentLoaded', () => {
           const routePart = stats.route ? ` • ${stats.route}` : '';
           const badgeText = `${resLabel}${fpsPart}${routePart}`;
           const tooltipParts = [];
-          if (stats.codec) tooltipParts.push(`Codec: ${stats.codec}`);
+          if (stats.codec) tooltipParts.push(`Codec: ${stats.codec}${stats.profile ? ` (${stats.profile})` : ''}`);
+          if (stats.decoder) tooltipParts.push(`Decoder: ${stats.decoder}`);
           if (typeof stats.rttMs === 'number') tooltipParts.push(`Ping: ${stats.rttMs} ms`);
           if (stats.route) tooltipParts.push(`Rota: ${stats.route}`);
           const tooltipText = tooltipParts.join(' • ');
@@ -1653,7 +1679,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // VERSÃO DO APP E NOTIFICAÇÃO DO ATUALIZADOR (TAURI)
   // ========================================================
   async function initAppVersion() {
-    let ver = 'v1.1.1';
+    let ver = 'v1.1.2';
     try {
       if (window.__TAURI__ && window.__TAURI__.core) {
         const nativeVer = await window.__TAURI__.core.invoke('get_app_version');

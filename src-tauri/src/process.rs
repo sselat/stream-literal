@@ -548,6 +548,139 @@ pub fn list_active_applications() -> Vec<AudioAppInfo> {
     apps
 }
 
+fn collect_own_process_tree_pids() -> HashSet<u32> {
+    let root_pid = std::process::id();
+    let mut tree = HashSet::new();
+    tree.insert(root_pid);
+
+    let mut pairs: Vec<(u32, u32)> = Vec::new();
+    unsafe {
+        if let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut entry = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            if Process32FirstW(snapshot, &mut entry).is_ok() {
+                loop {
+                    pairs.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                    if Process32NextW(snapshot, &mut entry).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snapshot);
+        }
+    }
+
+    loop {
+        let mut added = false;
+        for &(pid, parent_pid) in &pairs {
+            if tree.contains(&parent_pid) && tree.insert(pid) {
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    tree
+}
+
+struct HideShareBarState {
+    own_pids: HashSet<u32>,
+    self_pid: u32,
+    hidden_count: u32,
+}
+
+unsafe extern "system" fn hide_share_bar_callback(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+        IsWindowVisible, SetWindowLongPtrW, ShowWindow, GWL_EXSTYLE, SW_HIDE, WS_EX_APPWINDOW,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    };
+
+    let state = &mut *(lparam.0 as *mut HideShareBarState);
+
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == 0 || !state.own_pids.contains(&pid) {
+        return windows::core::BOOL(1);
+    }
+
+    let mut class_buf = [0u16; 128];
+    let class_len = GetClassNameW(hwnd, &mut class_buf);
+    if class_len <= 0 {
+        return windows::core::BOOL(1);
+    }
+    let class_name = String::from_utf16_lossy(&class_buf[..class_len as usize]);
+    if !class_name.starts_with("Chrome_WidgetWin_") {
+        return windows::core::BOOL(1);
+    }
+
+    let mut title_buf = [0u16; 256];
+    let title_len = GetWindowTextW(hwnd, &mut title_buf);
+    let title = if title_len > 0 {
+        String::from_utf16_lossy(&title_buf[..title_len as usize])
+    } else {
+        String::new()
+    };
+    let lower_title = title.trim().to_lowercase();
+
+    // Nunca toca na janela principal do Stream Literal
+    if lower_title == "stream literal" {
+        return windows::core::BOOL(1);
+    }
+
+    let mut rect = RECT::default();
+    if GetWindowRect(hwnd, &mut rect).is_err() {
+        return windows::core::BOOL(1);
+    }
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+
+    let title_matches_bar = lower_title.contains("compartilhando")
+        || lower_title.contains("sharing")
+        || lower_title.contains("parar compartilhamento")
+        || lower_title.contains("stop sharing");
+
+    let geometry_matches_bar = pid != state.self_pid
+        && IsWindowVisible(hwnd).as_bool()
+        && height >= 24
+        && height <= 115
+        && width >= 180
+        && width <= 760;
+
+    if (title_matches_bar && height > 0 && height <= 180) || geometry_matches_bar {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let new_style = (ex_style & !(WS_EX_APPWINDOW.0 as isize))
+            | (WS_EX_TOOLWINDOW.0 as isize)
+            | (WS_EX_NOACTIVATE.0 as isize);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_style);
+        state.hidden_count += 1;
+    }
+
+    windows::core::BOOL(1)
+}
+
+/// Oculta a barra flutuante nativa de compartilhamento gerada pelo WebView2/Chromium
+/// removendo-a também da Barra de Tarefas e do Alt+Tab.
+pub fn hide_chromium_share_indicator() -> u32 {
+    use windows::Win32::UI::WindowsAndMessaging::EnumWindows;
+    let mut state = HideShareBarState {
+        own_pids: collect_own_process_tree_pids(),
+        self_pid: std::process::id(),
+        hidden_count: 0,
+    };
+    unsafe {
+        let _ = EnumWindows(
+            Some(hide_share_bar_callback),
+            LPARAM(&mut state as *mut _ as isize),
+        );
+    }
+    state.hidden_count
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

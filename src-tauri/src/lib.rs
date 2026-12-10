@@ -104,6 +104,11 @@ fn restart_app(handle: tauri::AppHandle) {
     handle.restart();
 }
 
+#[tauri::command]
+fn hide_screen_share_bar() -> u32 {
+    process::hide_chromium_share_indicator()
+}
+
 use tauri_plugin_updater::UpdaterExt;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -176,6 +181,7 @@ pub fn run() {
             stop_audio_capture,
             get_app_version,
             restart_app,
+            hide_screen_share_bar,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
