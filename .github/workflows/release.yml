@@ -1,0 +1,190 @@
+name: Release Stream Literal (Windows)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: 'Notas da release (opcional; se vazio, gera automaticamente pelo GitHub)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-windows:
+    name: Build, Sign & Publish (Windows x64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validar versão e secrets
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            throw "Secret TAURI_SIGNING_PRIVATE_KEY não configurado em Settings > Secrets and variables > Actions."
+          }
+
+          $tauriConf = Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
+          $pkgJson = Get-Content "package.json" -Raw | ConvertFrom-Json
+          $cargoToml = Get-Content "src-tauri/Cargo.toml" -Raw
+
+          $version = $tauriConf.version
+          $releaseTag = "v$version"
+
+          if ($pkgJson.version -ne $version) {
+            throw "Versão divergente: package.json ($($pkgJson.version)) != tauri.conf.json ($version)."
+          }
+
+          if ($cargoToml -notmatch "(?m)^version\s*=\s*`"$([regex]::Escape($version))`"") {
+            throw "Versão divergente: src-tauri/Cargo.toml não corresponde à versão $version de tauri.conf.json."
+          }
+
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne $releaseTag) {
+            throw "Tag '$($env:GITHUB_REF_NAME)' não corresponde à versão '$version' em tauri.conf.json (esperado '$releaseTag')."
+          }
+
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RELEASE_TAG=$releaseTag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Versão validada com sucesso: $releaseTag"
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Configurar Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache do Cargo / Rust
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Instalar dependências npm
+        run: npm ci
+
+      - name: Executar testes Rust
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build e assinatura do instalador NSIS
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles nsis
+
+      - name: Gerar manifesto latest.json
+        run: npm run manifest
+
+      - name: Publicar GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DISPATCH_NOTES: ${{ inputs.notes }}
+        run: |
+          $version = $env:VERSION
+          $releaseTag = $env:RELEASE_TAG
+          $nsisDir = "src-tauri/target/release/bundle/nsis"
+          $manifestPath = "src-tauri/target/release/bundle/latest.json"
+
+          $exeFile = Get-ChildItem -Path $nsisDir -Filter "*$version*.exe" |
+            Where-Object { $_.Name -notlike "*.sig" } |
+            Select-Object -First 1
+          $sigFile = Get-ChildItem -Path $nsisDir -Filter "*$version*.exe.sig" |
+            Select-Object -First 1
+
+          if (-not $exeFile -or -not $sigFile -or -not (Test-Path $manifestPath)) {
+            throw "Artefatos esperados (.exe, .exe.sig ou latest.json) não foram encontrados após o build."
+          }
+
+          $githubExeName = $exeFile.Name -replace ' ', '.'
+          $githubSigName = $sigFile.Name -replace ' ', '.'
+
+          $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+          $expectedSuffix = "/releases/download/$releaseTag/$githubExeName"
+          if (-not $manifest.platforms.'windows-x86_64'.url.EndsWith($expectedSuffix)) {
+            throw "URL em latest.json ($($manifest.platforms.'windows-x86_64'.url)) não termina com $expectedSuffix."
+          }
+
+          $stagingDir = Join-Path $env:RUNNER_TEMP "release-assets"
+          if (Test-Path $stagingDir) { Remove-Item -Recurse -Force $stagingDir }
+          New-Item -ItemType Directory -Force -Path $stagingDir | Out-Null
+
+          $stagedExe = Join-Path $stagingDir $githubExeName
+          $stagedSig = Join-Path $stagingDir $githubSigName
+          $stagedManifest = Join-Path $stagingDir "latest.json"
+
+          Copy-Item $exeFile.FullName $stagedExe
+          Copy-Item $sigFile.FullName $stagedSig
+          Copy-Item $manifestPath $stagedManifest
+
+          # Resolve notas da release: input manual > mensagem da tag anotada > auto-geradas
+          $customNotes = ""
+          if (-not [string]::IsNullOrWhiteSpace($env:DISPATCH_NOTES)) {
+            $customNotes = $env:DISPATCH_NOTES.Trim()
+          } else {
+            $tagType = (git for-each-ref "refs/tags/$releaseTag" --format="%(objecttype)").Trim()
+            if ($tagType -eq "tag") {
+              $tagMessage = (git tag -l --format="%(contents)" $releaseTag | Out-String).Trim()
+              if (-not [string]::IsNullOrWhiteSpace($tagMessage)) {
+                $customNotes = $tagMessage
+              }
+            }
+          }
+
+          $prevPref = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          gh release view $releaseTag *> $null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevPref
+
+          if ($releaseExists) {
+            Write-Host "Release $releaseTag já existe; atualizando artefatos..."
+            gh release upload $releaseTag $stagedExe $stagedSig $stagedManifest --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Falha ao fazer upload dos artefatos." }
+            gh release edit $releaseTag --latest
+            if ($LASTEXITCODE -ne 0) { throw "Falha ao marcar release como latest." }
+          } else {
+            $argsList = @(
+              "release", "create", $releaseTag,
+              $stagedExe, $stagedSig, $stagedManifest,
+              "--title", "Stream Literal $releaseTag",
+              "--latest"
+            )
+
+            if ($env:GITHUB_REF_TYPE -ne "tag") {
+              $argsList += @("--target", $env:GITHUB_SHA)
+            }
+
+            if (-not [string]::IsNullOrWhiteSpace($customNotes)) {
+              $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
+              [System.IO.File]::WriteAllText($notesFile, $customNotes, (New-Object System.Text.UTF8Encoding($false)))
+              $argsList += @("--notes-file", $notesFile)
+            } else {
+              $argsList += "--generate-notes"
+            }
+
+            Write-Host "Criando release $releaseTag..."
+            & gh @argsList
+            if ($LASTEXITCODE -ne 0) { throw "Falha ao criar a release no GitHub." }
+          }
+
+          Write-Host "Release $releaseTag publicada com sucesso!"
