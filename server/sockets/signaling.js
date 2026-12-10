@@ -1,7 +1,17 @@
 const { verifyToken } = require('../middleware/auth');
 
+function serializePeer(peer) {
+  return {
+    socketId: peer.socketId,
+    user: peer.user,
+    isStreaming: peer.isStreaming,
+    streamingSince: peer.streamingSince,
+    watcherCount: peer.watchers ? peer.watchers.size : 0
+  };
+}
+
 function setupSignaling(io) {
-  // Store connected users: socketId -> { user, socketId, isStreaming, streamingSince }
+  // Store connected users: socketId -> { user, socketId, isStreaming, streamingSince, watchers: Set<socketId> }
   const activePeers = new Map();
 
   // Socket authentication middleware
@@ -20,26 +30,43 @@ function setupSignaling(io) {
     next();
   });
 
+  function removeWatcherFromAll(viewerSocketId, exceptStreamerId = null) {
+    activePeers.forEach((peer, peerSocketId) => {
+      if (peerSocketId === exceptStreamerId) return;
+      if (peer.watchers && peer.watchers.delete(viewerSocketId)) {
+        io.to(peerSocketId).emit('watcher-left', {
+          viewerId: viewerSocketId
+        });
+        io.emit('watcher-count-updated', {
+          streamerId: peerSocketId,
+          watcherCount: peer.watchers.size
+        });
+      }
+    });
+  }
+
   io.on('connection', (socket) => {
     const user = socket.user;
     console.log(`🔌 [CONECTADO] @${user.username} entrou na sala [socket: ${socket.id}]`);
 
-    activePeers.set(socket.id, {
+    const selfPeer = {
       socketId: socket.id,
       user,
       isStreaming: false,
-      streamingSince: null
-    });
+      streamingSince: null,
+      watchers: new Set()
+    };
+    activePeers.set(socket.id, selfPeer);
 
     // Notify the newly joined socket of current active peers and streams
     socket.emit('room-state', {
       selfId: socket.id,
-      peers: Array.from(activePeers.values())
+      peers: Array.from(activePeers.values()).map(serializePeer)
     });
 
     // Notify all other clients that a new user joined
     socket.broadcast.emit('user-joined', {
-      peer: activePeers.get(socket.id)
+      peer: serializePeer(selfPeer)
     });
 
     // Handle user starting a screen share
@@ -48,12 +75,14 @@ function setupSignaling(io) {
       if (peer) {
         peer.isStreaming = true;
         peer.streamingSince = Date.now();
+        peer.watchers.clear();
         console.log(`📺 [STREAM INICIADA] @${user.username} iniciou compartilhamento.`);
         io.emit('stream-started', {
           peerId: socket.id,
           streamerId: socket.id,
           user: peer.user,
-          streamingSince: peer.streamingSince
+          streamingSince: peer.streamingSince,
+          watcherCount: 0
         });
       }
     });
@@ -64,10 +93,55 @@ function setupSignaling(io) {
       if (peer && peer.isStreaming) {
         peer.isStreaming = false;
         peer.streamingSince = null;
+        peer.watchers.clear();
         console.log(`⏹️ [STREAM FINALIZADA] @${user.username} encerrou compartilhamento.`);
         io.emit('stream-stopped', {
           peerId: socket.id,
           streamerId: socket.id
+        });
+      }
+    });
+
+    // Modelo Sob Demanda (estilo Discord): viewer solicita assistir a uma stream específica
+    socket.on('watch-stream', ({ streamerId } = {}) => {
+      if (!streamerId || streamerId === socket.id) return;
+      const streamer = activePeers.get(streamerId);
+      if (!streamer || !streamer.isStreaming) {
+        return;
+      }
+
+      // Garante que o viewer saia de qualquer outra stream que estivesse assistindo antes
+      removeWatcherFromAll(socket.id, streamerId);
+
+      streamer.watchers.add(socket.id);
+      console.log(`👀 [ASSISTINDO] @${user.username} começou a assistir @${streamer.user.username} (${streamer.watchers.size} espectador(es))`);
+
+      io.to(streamerId).emit('watcher-joined', {
+        viewerId: socket.id,
+        viewerUser: socket.user
+      });
+
+      io.emit('watcher-count-updated', {
+        streamerId,
+        watcherCount: streamer.watchers.size
+      });
+    });
+
+    // Viewer para de assistir uma stream específica (libera CPU/GPU/upload/TURN do streamer)
+    socket.on('unwatch-stream', ({ streamerId } = {}) => {
+      if (!streamerId) {
+        removeWatcherFromAll(socket.id);
+        return;
+      }
+      const streamer = activePeers.get(streamerId);
+      if (streamer && streamer.watchers.delete(socket.id)) {
+        console.log(`👋 [PAROU DE ASSISTIR] @${user.username} saiu da stream de @${streamer.user.username} (${streamer.watchers.size} espectador(es))`);
+        io.to(streamerId).emit('watcher-left', {
+          viewerId: socket.id
+        });
+        io.emit('watcher-count-updated', {
+          streamerId,
+          watcherCount: streamer.watchers.size
         });
       }
     });
@@ -102,6 +176,9 @@ function setupSignaling(io) {
 
     // Disconnect
     socket.on('disconnect', (reason) => {
+      // Notifica qualquer streamer que este usuário estava assistindo
+      removeWatcherFromAll(socket.id);
+
       const peer = activePeers.get(socket.id);
       if (peer) {
         if (peer.isStreaming) {

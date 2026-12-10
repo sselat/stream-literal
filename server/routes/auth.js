@@ -51,7 +51,13 @@ router.post('/change-password', authMiddleware, (req, res) => {
   }
 
   const user = db.getUserById(req.user.id);
+  if (!user) {
+    return res.status(404).json({ error: 'Usuário não encontrado.' });
+  }
   const fullUser = db.getUserByUsername(user.username);
+  if (!fullUser) {
+    return res.status(404).json({ error: 'Usuário não encontrado.' });
+  }
 
   const isValid = bcrypt.compareSync(currentPassword, fullUser.password_hash);
   if (!isValid) {

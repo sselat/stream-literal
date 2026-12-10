@@ -65,6 +65,7 @@ pub fn get_exe_name_for_pid(target_pid: u32) -> Option<String> {
 struct WindowMatchState<'a> {
     target_label: &'a str,
     found: Option<(u32, String)>,
+    fallback_found: Option<(u32, String)>,
 }
 
 unsafe extern "system" fn enum_window_callback(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
@@ -78,18 +79,31 @@ unsafe extern "system" fn enum_window_callback(hwnd: HWND, lparam: LPARAM) -> wi
     let len = GetWindowTextW(hwnd, &mut buf);
     if len > 0 {
         let title = String::from_utf16_lossy(&buf[..len as usize]);
-        let lower_title = title.to_lowercase();
-        let target = state.target_label.to_lowercase();
+        let lower_title = title.trim().to_lowercase();
+        let target = state.target_label.trim().to_lowercase();
 
-        if lower_title.contains(&target) || target.contains(&lower_title) {
+        if lower_title.is_empty() || target.is_empty() {
+            return windows::core::BOOL(1);
+        }
+
+        // Prioriza match exato ou título contendo o label alvo;
+        // evita falsos positivos com janelas de título muito curto (ex.: "X", "Go", "TV")
+        let is_strong_match = lower_title == target || lower_title.contains(&target);
+        let is_weak_match = !is_strong_match && lower_title.len() >= 4 && target.contains(&lower_title);
+
+        if is_strong_match || is_weak_match {
             let mut pid = 0u32;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
             if pid > 0 {
                 if let Some(exe) = get_exe_name_for_pid(pid) {
                     let low_exe = exe.to_lowercase();
                     if low_exe != "stream-literal.exe" && low_exe != "msedgewebview2.exe" {
-                        state.found = Some((pid, exe));
-                        return windows::core::BOOL(0);
+                        if is_strong_match {
+                            state.found = Some((pid, exe));
+                            return windows::core::BOOL(0);
+                        } else if state.fallback_found.is_none() {
+                            state.fallback_found = Some((pid, exe));
+                        }
                     }
                 }
             }
@@ -134,6 +148,7 @@ pub fn find_pid_and_exe_by_title_or_hwnd(label: &str) -> Option<(u32, String)> {
         let mut match_state = WindowMatchState {
             target_label: trimmed,
             found: None,
+            fallback_found: None,
         };
         unsafe {
             let _ = EnumWindows(
@@ -141,7 +156,7 @@ pub fn find_pid_and_exe_by_title_or_hwnd(label: &str) -> Option<(u32, String)> {
                 LPARAM(&mut match_state as *mut _ as isize),
             );
         }
-        if let Some(found) = match_state.found {
+        if let Some(found) = match_state.found.or(match_state.fallback_found) {
             return Some(found);
         }
 

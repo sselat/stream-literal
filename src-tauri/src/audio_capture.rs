@@ -3,10 +3,34 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use windows::core::{implement, Interface, Ref, Result};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::StructuredStorage::*;
 use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree, BLOB};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::Win32::System::Variant::VT_BLOB;
+
+struct CoTaskMemGuard<T>(*mut T);
+impl<T> Drop for CoTaskMemGuard<T> {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                CoTaskMemFree(Some(self.0 as *const _));
+            }
+        }
+    }
+}
+
+struct HandleGuard(HANDLE);
+impl Drop for HandleGuard {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
 
 #[implement(IActivateAudioInterfaceCompletionHandler)]
 pub struct AudioActivationHandler {
@@ -268,6 +292,7 @@ impl AudioCaptureEngine {
             let default_client: IAudioClient =
                 default_device.Activate(windows::Win32::System::Com::CLSCTX_ALL, None)?;
             let pwfx = default_client.GetMixFormat()?;
+            let _pwfx_guard = CoTaskMemGuard(pwfx);
 
             let sample_rate = (*pwfx).nSamplesPerSec;
             let channels = (*pwfx).nChannels;
@@ -284,26 +309,60 @@ impl AudioCaptureEngine {
                 }
             }
 
-            println!(
-                "[AudioCaptureEngine] Captura iniciada: {}Hz, {} canais, {} bits (Float: {}, PID: {}, Excluir: {})",
-                sample_rate, channels, bits_per_sample, is_float, target_pid, exclude
-            );
-
             let buffer_duration = 500000; // 50ms buffer WASAPI
-            audio_client.Initialize(
-                AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_LOOPBACK,
-                buffer_duration,
-                0,
-                pwfx,
-                None,
-            )?;
+            // Tenta modo Event-Driven (menor jitter e CPU); faz fallback seguro para polling caso o driver não suporte
+            let mut event_guard: Option<HandleGuard> = None;
+            let mut initialized = false;
+            if let Ok(ev) = CreateEventW(None, false, false, None) {
+                if audio_client
+                    .Initialize(
+                        AUDCLNT_SHAREMODE_SHARED,
+                        AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                        buffer_duration,
+                        0,
+                        pwfx,
+                        None,
+                    )
+                    .is_ok()
+                {
+                    initialized = true;
+                    if audio_client.SetEventHandle(ev).is_ok() {
+                        event_guard = Some(HandleGuard(ev));
+                    } else {
+                        let _ = CloseHandle(ev);
+                    }
+                } else {
+                    let _ = CloseHandle(ev);
+                }
+            }
+
+            if !initialized {
+                audio_client.Initialize(
+                    AUDCLNT_SHAREMODE_SHARED,
+                    AUDCLNT_STREAMFLAGS_LOOPBACK,
+                    buffer_duration,
+                    0,
+                    pwfx,
+                    None,
+                )?;
+            }
+
+            println!(
+                "[AudioCaptureEngine] Captura iniciada: {}Hz, {} canais, {} bits (Float: {}, EventDriven: {}, PID: {}, Excluir: {})",
+                sample_rate, channels, bits_per_sample, is_float, event_guard.is_some(), target_pid, exclude
+            );
 
             let capture_client: IAudioCaptureClient = audio_client.GetService()?;
             audio_client.Start()?;
 
             // Notifica o chamador que o cliente WASAPI inicializou com sucesso
             let _ = init_tx.send(Ok(sample_rate));
+
+            // Agrupa em chunks de ~20ms (frame nativo do Opus: 960 frames @ 48kHz = 7680 bytes)
+            // Reduz ~50% do tráfego IPC mantendo latência ultrabaixa
+            let chunk_frames = ((sample_rate as usize) / 50).max(256);
+            let chunk_bytes = chunk_frames * 2 * 4;
+            let mut pending_bytes: Vec<u8> = Vec::with_capacity(chunk_bytes * 2);
 
             while is_running.load(Ordering::SeqCst) {
                 let mut packet_size = capture_client.GetNextPacketSize()?;
@@ -324,10 +383,14 @@ impl AudioCaptureEngine {
                         let total_frames = num_frames_read as usize;
                         let is_silent = (flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)) != 0;
 
-                        let mut stereo_bytes = Vec::with_capacity(total_frames * 2 * 4);
-
                         if is_silent {
-                            stereo_bytes.resize(total_frames * 2 * 4, 0u8);
+                            let new_len = pending_bytes.len() + total_frames * 2 * 4;
+                            pending_bytes.resize(new_len, 0u8);
+                        } else if channels == 2 && is_float && bits_per_sample == 32 {
+                            // Caminho rápido zero-conversão: já está em f32 estéreo intercalado!
+                            let byte_len = total_frames * 2 * 4;
+                            let raw_slice = std::slice::from_raw_parts(p_data, byte_len);
+                            pending_bytes.extend_from_slice(raw_slice);
                         } else {
                             let total_ch = channels as usize;
                             for i in 0..total_frames {
@@ -441,23 +504,30 @@ impl AudioCaptureEngine {
                                     (l, r)
                                 };
 
-                                stereo_bytes.extend_from_slice(&left.to_le_bytes());
-                                stereo_bytes.extend_from_slice(&right.to_le_bytes());
+                                pending_bytes.extend_from_slice(&left.to_le_bytes());
+                                pending_bytes.extend_from_slice(&right.to_le_bytes());
                             }
                         }
 
-                        let _ = channel.send(tauri::ipc::InvokeResponseBody::Raw(stereo_bytes));
+                        while pending_bytes.len() >= chunk_bytes {
+                            let rest = pending_bytes.split_off(chunk_bytes);
+                            let packet = std::mem::replace(&mut pending_bytes, rest);
+                            let _ = channel.send(tauri::ipc::InvokeResponseBody::Raw(packet));
+                        }
                     }
 
                     capture_client.ReleaseBuffer(num_frames_read)?;
                     packet_size = capture_client.GetNextPacketSize()?;
                 }
 
-                std::thread::sleep(Duration::from_millis(15));
+                if let Some(ref guard) = event_guard {
+                    WaitForSingleObject(guard.0, 40);
+                } else {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
             }
 
             let _ = audio_client.Stop();
-            CoTaskMemFree(Some(pwfx as *const _));
             println!("[AudioCaptureEngine] Captura finalizada com sucesso.");
         }
 

@@ -759,11 +759,10 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
-  background: rgba(10, 14, 23, 0.85);
-  backdrop-filter: blur(8px);
+  background: rgba(10, 14, 23, 0.9);
   padding: 6px 14px;
   border-radius: var(--radius-full);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   font-size: 0.85rem;
   font-weight: 600;
 }
@@ -815,8 +814,7 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
-  background: rgba(15, 23, 42, 0.94);
-  backdrop-filter: blur(12px);
+  background: rgba(15, 23, 42, 0.95);
   padding: 8px 16px;
   border-radius: var(--radius-full);
   border: 1px solid rgba(255, 255, 255, 0.15);
@@ -1274,9 +1272,8 @@ body {
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
-  background: rgba(15, 23, 42, 0.84);
-  backdrop-filter: blur(20px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 9999px;
   box-shadow: 
     0 16px 36px -4px rgba(0, 0, 0, 0.7),
@@ -2435,9 +2432,8 @@ body.is-fullscreen .main-header,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: linear-gradient(135deg, rgba(15, 23, 42, 0.94) 0%, rgba(30, 41, 59, 0.88) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(20px);
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.96) 0%, rgba(30, 41, 59, 0.94) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   padding: 18px 28px;
   border-radius: 20px;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
@@ -2567,9 +2563,8 @@ body.is-fullscreen .main-header,
    SELETOR DE TRANSMISSÕES (CARROSSEL DE CANAIS DA TV)
    ======================================================== */
 .tv-stream-switcher {
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.92) 0%, rgba(10, 14, 23, 0.98) 100%);
-  border: 1px solid rgba(99, 102, 241, 0.3);
-  backdrop-filter: blur(28px);
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.96) 0%, rgba(10, 14, 23, 0.98) 100%);
+  border: 1px solid rgba(99, 102, 241, 0.35);
   border-radius: 24px;
   padding: 22px 30px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85), 0 0 40px rgba(99, 102, 241, 0.15);
@@ -2883,4 +2878,205 @@ body.is-fullscreen .main-header,
 .spotlight-unmute-prompt:hover {
   transform: translateX(-50%) scale(1.04);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7), 0 0 26px rgba(99, 102, 241, 0.65);
+}
+
+/* ========================================================
+   BOTÃO ÚNICO DE COMPARTILHAR + CARDS SOB DEMANDA (ESTILO DISCORD)
+   ======================================================== */
+
+/* Na tela vazia (sem player ativo), exibe apenas o botão central e oculta o dock inferior */
+#spotlight-container:not(.has-active-spotlight) .floating-dock-container {
+  display: none !important;
+}
+
+/* Botão "Parar de assistir" nos controles do player */
+.control-btn-leave {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.control-btn-leave:hover {
+  background: rgba(239, 68, 68, 0.9) !important;
+  color: #ffffff !important;
+  border-color: #ef4444;
+}
+
+/* Card estático de transmissão ativa (zero <video> decodificando em background) */
+.stream-live-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, rgba(30, 41, 59, 0.72) 0%, rgba(15, 23, 42, 0.9) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.15s ease;
+}
+
+.stream-live-card:hover {
+  border-color: rgba(99, 102, 241, 0.55);
+  background: linear-gradient(135deg, rgba(49, 46, 129, 0.35) 0%, rgba(15, 23, 42, 0.95) 100%);
+  transform: translateY(-1px);
+}
+
+.stream-live-card.active-pin {
+  border-color: var(--primary);
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.22) 0%, rgba(15, 23, 42, 0.95) 100%);
+  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.35);
+}
+
+.stream-live-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.stream-live-avatar {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+  color: #fff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.35);
+}
+
+.stream-live-avatar-dot {
+  position: absolute;
+  bottom: -1px;
+  right: -1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--danger);
+  border: 2px solid #0f172a;
+}
+
+.stream-live-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.stream-live-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stream-live-name {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stream-live-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stream-live-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.stream-live-action-btn {
+  padding: 6px 12px;
+  border-radius: var(--radius-full);
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-family: inherit;
+  border: 1px solid rgba(99, 102, 241, 0.5);
+  background: rgba(99, 102, 241, 0.22);
+  color: #e0e7ff;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.stream-live-card:hover .stream-live-action-btn {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+
+.stream-live-action-btn.is-watching {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
+}
+
+.stream-live-card:hover .stream-live-action-btn.is-watching {
+  background: rgba(16, 185, 129, 0.3);
+  color: #a7f3d0;
+  border-color: rgba(16, 185, 129, 0.7);
+}
+
+.stream-live-leave-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+  font-size: 0.85rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.stream-live-leave-btn:hover {
+  background: #ef4444;
+  color: #fff;
+  border-color: #ef4444;
+}
+
+/* Fundo estático elegante para cards de canal do Modo TV (substitui <video> oculto) */
+.tv-card-static-bg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 40%, rgba(99, 102, 241, 0.35) 0%, rgba(15, 23, 42, 0.96) 75%);
+}
+
+.tv-card-static-avatar {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+  color: #fff;
+  font-size: 1.5rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 24px rgba(99, 102, 241, 0.45);
+  margin-bottom: 24px;
 }

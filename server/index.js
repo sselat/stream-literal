@@ -54,7 +54,17 @@ const DEFAULT_STUN_SERVERS = [
   { urls: 'stun:stun2.l.google.com:19302' }
 ];
 
+// Cache de credenciais TURN por 12h (TTL da Cloudflare é 24h -> garante mínimo de 12h restantes)
+const TURN_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+let cachedTurnPayload = null;
+let cachedTurnTimestamp = 0;
+
 app.get('/api/ice-servers', authMiddleware, async (req, res) => {
+  const forceRefresh = req.query.refresh === '1';
+  if (!forceRefresh && cachedTurnPayload && (Date.now() - cachedTurnTimestamp) < TURN_CACHE_TTL_MS) {
+    return res.json(cachedTurnPayload);
+  }
+
   const iceServers = [...DEFAULT_STUN_SERVERS];
   let hasTurn = false;
   let provider = 'stun-only';
@@ -130,7 +140,13 @@ app.get('/api/ice-servers', authMiddleware, async (req, res) => {
     provider = 'manual';
   }
 
-  res.json({ iceServers, hasTurn, provider });
+  const payload = { iceServers, hasTurn, provider };
+  if (hasTurn) {
+    cachedTurnPayload = payload;
+    cachedTurnTimestamp = Date.now();
+  }
+
+  res.json(payload);
 });
 
 // API Routes

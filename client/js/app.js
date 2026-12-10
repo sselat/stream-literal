@@ -25,6 +25,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // Elementos da Área Principal (Spotlight)
   const spotlightContainer = document.getElementById('spotlight-container');
   const spotlightEmpty = document.getElementById('spotlight-empty');
+  const spotlightEmptyTitle = document.getElementById('spotlight-empty-title');
+  const spotlightEmptyDesc = document.getElementById('spotlight-empty-desc');
   const spotlightPlayerWrapper = document.getElementById('spotlight-player-wrapper');
   const spotlightVideo = document.getElementById('spotlight-video');
   const spotlightStreamerName = document.getElementById('spotlight-streamer-name');
@@ -45,6 +47,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const spotlightVolumeSlider = document.getElementById('spotlight-volume-slider');
   const btnSpotlightPip = document.getElementById('btn-spotlight-pip');
   const btnSpotlightFullscreen = document.getElementById('btn-spotlight-fullscreen');
+  const btnSpotlightLeave = document.getElementById('btn-spotlight-leave');
   const iconFullscreenEnter = document.getElementById('icon-fullscreen-enter');
   const iconFullscreenExit = document.getElementById('icon-fullscreen-exit');
 
@@ -58,6 +61,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Elementos dos Controles Principais (Floating Dock & Empty State CTA)
   const btnEmptyStartShare = document.getElementById('btn-empty-start-share');
+  const btnEmptyStartShareText = document.getElementById('btn-empty-start-share-text');
   const btnToggleShare = document.getElementById('btn-toggle-share');
   const iconStartShare = document.getElementById('icon-start-share');
   const iconStopShare = document.getElementById('icon-stop-share');
@@ -83,9 +87,36 @@ document.addEventListener('DOMContentLoaded', () => {
   let socket = null;
   let webrtc = null;
   let activePeers = [];
-  // Mapa de streams ativas: peerId -> { stream, user }
+  // Transmissões anunciadas na sala (modelo sob demanda): peerId -> { user, watcherCount, isSelf }
+  const availableStreams = new Map();
+  // Streams conectadas com MediaStream ativo (própria tela ou a única stream assistida): peerId -> { stream, user }
   const activeStreams = new Map();
+  // Preferências individuais de mudo/volume por streamer: username.toLowerCase() -> { muted, volume }
+  const streamAudioPrefs = new Map();
   let pinnedPeerId = null;
+
+  function getAudioPref(username) {
+    const key = (username || '').toLowerCase();
+    if (!key || !streamAudioPrefs.has(key)) {
+      return { muted: false, volume: 1 };
+    }
+    return streamAudioPrefs.get(key);
+  }
+
+  function saveAudioPref(username, patch) {
+    const key = (username || '').toLowerCase();
+    if (!key) return;
+    const prev = getAudioPref(key);
+    streamAudioPrefs.set(key, { ...prev, ...patch });
+  }
+
+  function getPinnedUsername() {
+    if (!pinnedPeerId) return null;
+    const active = activeStreams.get(pinnedPeerId);
+    if (active?.user?.username) return active.user.username;
+    const avail = availableStreams.get(pinnedPeerId);
+    return avail?.user?.username || null;
+  }
 
   // ========================================================
   // TRAVA DE NAVEGADOR (EXPERIÊNCIA 100% SOFTWARE NATIVO)
@@ -256,10 +287,23 @@ document.addEventListener('DOMContentLoaded', () => {
       btnRetryConnection.disabled = true;
       try {
         await API.discoverServerUrl();
-        if (socket) {
-          socket.disconnect();
-          connectSocket();
+        if (webrtc) {
+          webrtc.destroy();
+          webrtc = null;
         }
+        availableStreams.clear();
+        activeStreams.clear();
+        peerConnectionStates.clear();
+        resetSpotlight();
+        renderAvailableStreamsList();
+        updateEmptySpotlightState();
+
+        if (socket) {
+          socket.removeAllListeners();
+          socket.disconnect();
+          socket = null;
+        }
+        connectSocket();
       } catch (err) {
         console.warn('Erro ao tentar reconectar:', err);
       } finally {
@@ -329,7 +373,34 @@ document.addEventListener('DOMContentLoaded', () => {
     // Estado inicial da sala recebido do servidor
     socket.on('room-state', ({ selfId, peers }) => {
       activePeers = peers;
+
+      // Sincroniza transmissões disponíveis na sala (modelo sob demanda estilo Discord)
+      const activeStreamerIds = new Set();
+      peers.forEach((peer) => {
+        if (peer.isStreaming) {
+          activeStreamerIds.add(peer.socketId);
+          availableStreams.set(peer.socketId, {
+            user: peer.user,
+            watcherCount: peer.watcherCount || 0,
+            isSelf: peer.socketId === socket.id
+          });
+        }
+      });
+
+      // Remove streams obsoletas (exceto nossa própria se ainda estiver compartilhando)
+      for (const id of Array.from(availableStreams.keys())) {
+        if (!activeStreamerIds.has(id) && !(id === socket.id && webrtc?.isSharingScreen)) {
+          availableStreams.delete(id);
+          activeStreams.delete(id);
+          if (pinnedPeerId === id) {
+            resetSpotlight();
+          }
+        }
+      }
+
       updateMembersList();
+      renderAvailableStreamsList();
+      updateEmptySpotlightState();
     });
 
     // Novo usuário entrou
@@ -342,16 +413,35 @@ document.addEventListener('DOMContentLoaded', () => {
     // Usuário saiu
     socket.on('user-left', ({ peerId }) => {
       activePeers = activePeers.filter(p => p.socketId !== peerId);
+      availableStreams.delete(peerId);
       updateMembersList();
       handleStreamRemoved(peerId);
     });
 
-    // Usuário começou a transmitir
-    socket.on('stream-started', ({ peerId, streamerId, user }) => {
+    // Usuário começou a transmitir (exibe card estático "Assistir" sem abrir P2P automaticamente)
+    socket.on('stream-started', ({ peerId, streamerId, user, watcherCount }) => {
       const targetId = streamerId || peerId;
       const peer = activePeers.find(p => p.socketId === targetId);
       if (peer) peer.isStreaming = true;
+
+      availableStreams.set(targetId, {
+        user: user || peer?.user || { username: 'streamer' },
+        watcherCount: watcherCount || 0,
+        isSelf: targetId === socket.id
+      });
+
       updateMembersList();
+      renderAvailableStreamsList();
+      updateEmptySpotlightState();
+    });
+
+    // Atualização da contagem de espectadores em uma transmissão
+    socket.on('watcher-count-updated', ({ streamerId, watcherCount }) => {
+      const info = availableStreams.get(streamerId);
+      if (info) {
+        info.watcherCount = watcherCount || 0;
+        renderAvailableStreamsList();
+      }
     });
 
     // Usuário parou de transmitir
@@ -359,58 +449,176 @@ document.addEventListener('DOMContentLoaded', () => {
       const targetId = streamerId || peerId;
       const peer = activePeers.find(p => p.socketId === targetId);
       if (peer) peer.isStreaming = false;
+      availableStreams.delete(targetId);
       updateMembersList();
       handleStreamRemoved(targetId);
     });
   }
 
   // ========================================================
-  // GERENCIAMENTO DE STREAMS E DESTAQUE (SPOTLIGHT)
+  // GERENCIAMENTO DE STREAMS SOB DEMANDA E DESTAQUE (SPOTLIGHT)
   // ========================================================
 
   function updateStreamsEmptyNotice() {
     if (!streamsEmptyNotice) return;
-    if (activeStreams.size === 0) {
+    if (availableStreams.size === 0) {
       streamsEmptyNotice.style.display = 'flex';
     } else {
       streamsEmptyNotice.style.display = 'none';
     }
   }
 
-  function handleStreamAdded(peerId, stream, user) {
-    console.log(`🎥 Stream adicionada/atualizada do peer: ${peerId}`);
-    activeStreams.set(peerId, { stream, user });
-    renderStreamThumbnail(peerId, stream, user);
+  function updateEmptySpotlightState() {
     updateStreamsEmptyNotice();
-    if (typeof TVMode !== "undefined") TVMode.updateSwitcher();
+    if (!spotlightEmptyTitle || !spotlightEmptyDesc) return;
 
-    // Se nenhuma transmissão estiver destacada no momento, destaca esta automaticamente
-    if (!pinnedPeerId || !activeStreams.has(pinnedPeerId)) {
+    const remoteLives = Array.from(availableStreams.entries()).filter(([id]) => id !== socket?.id);
+    if (remoteLives.length > 0) {
+      spotlightEmptyTitle.textContent =
+        remoteLives.length === 1
+          ? `@${remoteLives[0][1].user?.username || 'Membro'} está transmitindo ao vivo`
+          : `${remoteLives.length} transmissões ao vivo na sala`;
+      spotlightEmptyDesc.textContent =
+        'Clique em "Assistir" na barra lateral para abrir a transmissão em 1080p 60 FPS, ou inicie a sua própria tela.';
+    } else {
+      spotlightEmptyTitle.textContent = 'Nenhuma transmissão em destaque';
+      spotlightEmptyDesc.textContent =
+        'Quando alguém compartilhar a tela, ela aparecerá ao lado para você assistir. Você também pode iniciar sua própria transmissão a qualquer momento.';
+    }
+  }
+
+  function selectStreamToWatch(peerId) {
+    if (!peerId) return;
+
+    // Clicou na própria transmissão: libera qualquer stream remota assistida e volta ao preview local
+    if (peerId === socket?.id) {
+      if (webrtc?.watchingStreamerId) {
+        const prevWatched = webrtc.watchingStreamerId;
+        webrtc.unwatchStream(prevWatched);
+        activeStreams.delete(prevWatched);
+        peerConnectionStates.delete(prevWatched);
+      }
+      if (activeStreams.has(socket.id)) {
+        pinStream(socket.id);
+      }
+      renderAvailableStreamsList();
+      return;
+    }
+
+    watchRemoteStream(peerId);
+  }
+
+  function watchRemoteStream(peerId) {
+    const info = availableStreams.get(peerId);
+    if (!info || !webrtc) return;
+
+    // Já estamos assistindo esta mesma stream com mídia ativa
+    if (pinnedPeerId === peerId && activeStreams.has(peerId)) {
       pinStream(peerId);
-    } else if (pinnedPeerId === peerId) {
-      // Se era a stream atualmente destacada, atualiza o stream object
+      return;
+    }
+
+    // Remove stream remota anterior da memória local (mantendo nossa própria stream se estivermos transmitindo)
+    for (const id of Array.from(activeStreams.keys())) {
+      if (id !== socket?.id && id !== peerId) {
+        activeStreams.delete(id);
+        peerConnectionStates.delete(id);
+      }
+    }
+
+    pinnedPeerId = peerId;
+    spotlightVideo.srcObject = null;
+    spotlightStreamerName.textContent = '@' + (info.user?.username || 'usuário');
+    if (spotlightQualityBadge) {
+      spotlightQualityBadge.textContent = 'Conectando...';
+      spotlightQualityBadge.title = '';
+    }
+    if (btnSpotlightLeave) btnSpotlightLeave.style.display = 'inline-flex';
+    if (spotlightUnmutePrompt) spotlightUnmutePrompt.style.display = 'none';
+
+    spotlightEmpty.style.display = 'none';
+    spotlightPlayerWrapper.style.display = 'flex';
+    spotlightContainer.classList.add('has-active-spotlight');
+
+    showSpotlightStatus(
+      'loading',
+      `Conectando a @${info.user?.username || 'streamer'}...`,
+      'Solicitando vídeo 1080p 60 FPS sob demanda...'
+    );
+
+    webrtc.watchStream(peerId);
+    renderAvailableStreamsList();
+    showControls();
+    if (typeof TVMode !== 'undefined') TVMode.onStreamPinned(peerId, info.user);
+  }
+
+  function stopWatchingCurrentStream() {
+    if (!pinnedPeerId || pinnedPeerId === socket?.id) return;
+    const targetId = pinnedPeerId;
+
+    if (webrtc) {
+      webrtc.unwatchStream(targetId);
+    }
+    activeStreams.delete(targetId);
+    peerConnectionStates.delete(targetId);
+
+    // Se ainda estamos compartilhando a própria tela, volta ao preview local; senão volta à tela inicial limpa
+    if (webrtc?.isSharingScreen && socket?.id && activeStreams.has(socket.id)) {
+      pinnedPeerId = null;
+      pinStream(socket.id);
+    } else {
+      resetSpotlight();
+    }
+
+    renderAvailableStreamsList();
+    updateEmptySpotlightState();
+  }
+
+  function handleStreamAdded(peerId, stream, user) {
+    console.log(`🎥 Stream conectada do peer: ${peerId}`);
+    activeStreams.set(peerId, { stream, user });
+
+    if (peerId === socket?.id) {
+      availableStreams.set(peerId, {
+        user,
+        watcherCount: availableStreams.get(peerId)?.watcherCount || 0,
+        isSelf: true
+      });
+      renderAvailableStreamsList();
+      updateEmptySpotlightState();
+      pinStream(peerId);
+      return;
+    }
+
+    // Stream remota recebida em resposta ao nosso pedido watch-stream
+    if (pinnedPeerId === peerId || webrtc?.watchingStreamerId === peerId) {
       pinStream(peerId);
     }
+    renderAvailableStreamsList();
+    updateEmptySpotlightState();
   }
 
   function handleStreamRemoved(peerId) {
     activeStreams.delete(peerId);
     peerConnectionStates.delete(peerId);
 
-    const thumbEl = document.getElementById(`thumb-${peerId}`);
-    if (thumbEl) thumbEl.remove();
-    updateStreamsEmptyNotice();
-    if (typeof TVMode !== "undefined") TVMode.updateSwitcher();
+    if (peerId === socket?.id) {
+      availableStreams.delete(peerId);
+    }
 
     if (pinnedPeerId === peerId) {
       pinnedPeerId = null;
-      const remainingPeerIds = Array.from(activeStreams.keys());
-      if (remainingPeerIds.length > 0) {
-        pinStream(remainingPeerIds[0]);
+      // Se o streamer remoto encerrou e nós ainda estamos transmitindo, volta ao nosso preview;
+      // caso contrário volta para a tela inicial limpa (sem auto-assistir outra stream!)
+      if (peerId !== socket?.id && webrtc?.isSharingScreen && socket?.id && activeStreams.has(socket.id)) {
+        pinStream(socket.id);
       } else {
         resetSpotlight();
       }
     }
+
+    renderAvailableStreamsList();
+    updateEmptySpotlightState();
   }
 
   const peerConnectionStates = new Map();
@@ -550,9 +758,21 @@ document.addEventListener('DOMContentLoaded', () => {
           const fpsPart = stats.fps > 0 ? ` • ${stats.fps} FPS` : '';
           const routePart = stats.route ? ` • ${stats.route}` : '';
           const badgeText = `${resLabel}${fpsPart}${routePart}`;
-          if (spotlightQualityBadge) spotlightQualityBadge.textContent = badgeText;
+          const tooltipParts = [];
+          if (stats.codec) tooltipParts.push(`Codec: ${stats.codec}`);
+          if (typeof stats.rttMs === 'number') tooltipParts.push(`Ping: ${stats.rttMs} ms`);
+          if (stats.route) tooltipParts.push(`Rota: ${stats.route}`);
+          const tooltipText = tooltipParts.join(' • ');
+
+          if (spotlightQualityBadge) {
+            spotlightQualityBadge.textContent = badgeText;
+            spotlightQualityBadge.title = tooltipText;
+          }
           const tvQualityEl = document.getElementById('tv-quality-pill');
-          if (tvQualityEl) tvQualityEl.textContent = badgeText;
+          if (tvQualityEl) {
+            tvQualityEl.textContent = badgeText;
+            tvQualityEl.title = tooltipText;
+          }
         }
       }
     }, 2000);
@@ -578,6 +798,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const isTransmitting = webrtc && webrtc.isSharingScreen;
     let shouldStayMuted = false;
 
+    if (btnSpotlightLeave) {
+      btnSpotlightLeave.style.display = isSelf ? 'none' : 'inline-flex';
+    }
+
     if (isSelf) {
       shouldStayMuted = true;
       spotlightVideo.muted = true;
@@ -585,7 +809,7 @@ document.addEventListener('DOMContentLoaded', () => {
       iconVolumeHigh.style.display = 'none';
       iconVolumeMuted.style.display = 'block';
     } else if (isTransmitting) {
-      // Proteção contra eco mútuo (Opção A): se você está transmitindo a tela, a stream assistida é silenciada localmente
+      // Proteção contra eco mútuo (Opção A): não sobrescreve streamAudioPrefs do usuário
       shouldStayMuted = true;
       spotlightVideo.muted = true;
       spotlightAudioIndicator.innerHTML = '<span class="audio-status-pill" title="Silenciado automaticamente para evitar loop de áudio com a sua própria transmissão">🔇 Áudio pausado (você está transmitindo • evita loop de eco)</span>';
@@ -593,28 +817,34 @@ document.addEventListener('DOMContentLoaded', () => {
       iconVolumeMuted.style.display = 'block';
     } else {
       const hasAudio = stream.getAudioTracks().length > 0;
-      spotlightAudioIndicator.innerHTML = hasAudio
-        ? '<span class="audio-status-pill">🔊 Áudio ativo</span>'
-        : '<span class="audio-status-pill" style="color: var(--text-dim);">Sem áudio</span>';
+      const pref = getAudioPref(user?.username);
+      const effectiveMuted = pref.muted || pref.volume === 0;
 
-      const currentVol = parseFloat(spotlightVolumeSlider.value);
-      if (currentVol === 0) {
-        shouldStayMuted = true;
-        spotlightVideo.muted = true;
+      spotlightVolumeSlider.value = pref.volume;
+      spotlightVideo.volume = pref.volume;
+      spotlightVideo.muted = effectiveMuted;
+      shouldStayMuted = effectiveMuted;
+
+      if (effectiveMuted) {
         iconVolumeHigh.style.display = 'none';
         iconVolumeMuted.style.display = 'block';
       } else {
-        spotlightVideo.muted = false;
-        spotlightVideo.volume = currentVol;
         iconVolumeHigh.style.display = 'block';
         iconVolumeMuted.style.display = 'none';
       }
+
+      spotlightAudioIndicator.innerHTML = !hasAudio
+        ? '<span class="audio-status-pill" style="color: var(--text-dim);">Sem áudio</span>'
+        : effectiveMuted
+          ? '<span class="audio-status-pill" style="color: var(--text-dim);">🔇 Mutado por você</span>'
+          : '<span class="audio-status-pill">🔊 Áudio ativo</span>';
     }
 
     spotlightStreamerName.textContent = '@' + (user?.username || 'usuário');
 
     spotlightEmpty.style.display = 'none';
     spotlightPlayerWrapper.style.display = 'flex';
+    spotlightContainer.classList.add('has-active-spotlight');
 
     if (isSelf || spotlightVideo.videoWidth > 0) {
       hideSpotlightStatus();
@@ -633,17 +863,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     startQualityStatsMonitor();
-
-    // Atualiza borda de destaque na barra de miniaturas
-    document.querySelectorAll('.stream-thumb-card').forEach((el) => {
-      el.classList.remove('active-pin');
-    });
-    const currentThumb = document.getElementById(`thumb-${peerId}`);
-    if (currentThumb) currentThumb.classList.add('active-pin');
+    renderAvailableStreamsList();
 
     // Exibe brevemente os controles ao fixar uma stream
     showControls();
-    if (typeof TVMode !== "undefined") TVMode.onStreamPinned(peerId, user);
+    if (typeof TVMode !== 'undefined') TVMode.onStreamPinned(peerId, user);
   }
 
   function resetSpotlight() {
@@ -653,116 +877,174 @@ document.addEventListener('DOMContentLoaded', () => {
     spotlightVideo.srcObject = null;
     hideSpotlightStatus();
     if (spotlightUnmutePrompt) spotlightUnmutePrompt.style.display = 'none';
-    if (spotlightQualityBadge) spotlightQualityBadge.textContent = 'Conectando...';
+    if (btnSpotlightLeave) btnSpotlightLeave.style.display = 'none';
+    if (spotlightQualityBadge) {
+      spotlightQualityBadge.textContent = 'Conectando...';
+      spotlightQualityBadge.title = '';
+    }
     spotlightPlayerWrapper.style.display = 'none';
     spotlightEmpty.style.display = 'flex';
-    if (typeof TVMode !== "undefined") TVMode.onResetSpotlight();
+    spotlightContainer.classList.remove('has-active-spotlight');
+    updateEmptySpotlightState();
+    if (typeof TVMode !== 'undefined') TVMode.onResetSpotlight();
   }
 
-  function renderStreamThumbnail(peerId, stream, user) {
-    const existing = document.getElementById(`thumb-${peerId}`);
-    if (existing) {
-      const existingVideo = existing.querySelector('video');
-      if (existingVideo && existingVideo.srcObject === stream) {
-        existing.classList.toggle('active-pin', pinnedPeerId === peerId);
-        if (existingVideo.paused) existingVideo.play().catch(() => {});
-        return;
+  /**
+   * Renderiza cards estáticos de transmissões ativas na barra lateral (estilo Discord):
+   * zero elementos <video> rodando em background, economizando GPU/CPU/upload/TURN.
+   */
+  function renderAvailableStreamsList() {
+    if (!streamsThumbnailsContainer) return;
+    streamsThumbnailsContainer.innerHTML = '';
+
+    availableStreams.forEach((info, peerId) => {
+      const username = info.user?.username || 'usuário';
+      const initials = username.substring(0, 2).toUpperCase();
+      const isSelf = peerId === socket?.id;
+      const isWatching = pinnedPeerId === peerId;
+      const watchers = info.watcherCount || 0;
+
+      const card = document.createElement('div');
+      card.id = `thumb-${peerId}`;
+      card.className = 'stream-live-card' + (isWatching ? ' active-pin' : '');
+      card.title = isSelf
+        ? 'Sua transmissão ativa'
+        : isWatching
+          ? `Assistindo @${username}`
+          : `Clique para assistir @${username}`;
+
+      const subParts = [];
+      if (isSelf) {
+        subParts.push(watchers === 1 ? '1 espectador' : `${watchers} espectadores`);
+      } else {
+        subParts.push(isWatching ? 'Assistindo agora' : '1080p 60 FPS');
+        if (watchers > 0) subParts.push(`👁️ ${watchers}`);
       }
-      existing.remove();
-    }
 
-    const card = document.createElement('div');
-    card.id = `thumb-${peerId}`;
-    card.className = 'stream-thumb-card' + (pinnedPeerId === peerId ? ' active-pin' : '');
-    card.title = 'Clique para destacar esta tela';
+      const actionLabel = isSelf
+        ? (isWatching ? 'Sua tela' : 'Ver prévia')
+        : (isWatching ? 'Assistindo ✓' : 'Assistir');
 
-    const video = document.createElement('video');
-    video.autoplay = true;
-    video.playsInline = true;
-    video.muted = true; // Miniaturas sempre silenciosas
-    video.srcObject = stream;
+      card.innerHTML = `
+        <div class="stream-live-left">
+          <div class="stream-live-avatar">
+            ${escapeHtml(initials)}
+            <span class="stream-live-avatar-dot"></span>
+          </div>
+          <div class="stream-live-meta">
+            <div class="stream-live-name-row">
+              <span class="stream-live-name">@${escapeHtml(username)}</span>
+              <span class="live-pill">AO VIVO</span>
+            </div>
+            <span class="stream-live-sub">${escapeHtml(subParts.join(' • '))}</span>
+          </div>
+        </div>
+        <div class="stream-live-actions">
+          <button type="button" class="stream-live-action-btn ${isWatching ? 'is-watching' : ''}">${actionLabel}</button>
+          ${!isSelf && isWatching ? '<button type="button" class="stream-live-leave-btn" title="Parar de assistir">&times;</button>' : ''}
+        </div>
+      `;
 
-    const overlay = document.createElement('div');
-    overlay.className = 'stream-thumb-overlay';
+      const leaveBtn = card.querySelector('.stream-live-leave-btn');
+      if (leaveBtn) {
+        leaveBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          stopWatchingCurrentStream();
+        });
+      }
 
-    const name = document.createElement('span');
-    name.className = 'stream-thumb-name';
-    name.textContent = '@' + (user?.username || 'usuário');
+      card.addEventListener('click', () => {
+        selectStreamToWatch(peerId);
+      });
 
-    const badge = document.createElement('span');
-    badge.className = 'stream-thumb-badge';
-    badge.textContent = 'AO VIVO';
-
-    overlay.appendChild(name);
-    overlay.appendChild(badge);
-    card.appendChild(video);
-    card.appendChild(overlay);
-
-    card.addEventListener('click', () => {
-      pinStream(peerId);
+      streamsThumbnailsContainer.appendChild(card);
     });
 
-    streamsThumbnailsContainer.appendChild(card);
-
-    // Inicia reprodução da miniatura
-    const playPromise = video.play();
-    if (playPromise !== undefined) {
-      playPromise.catch(() => {
-        video.onloadedmetadata = () => video.play().catch(() => {});
-      });
-    }
+    updateStreamsEmptyNotice();
+    if (typeof TVMode !== 'undefined') TVMode.updateSwitcher();
   }
 
   // ========================================================
   // CONTROLES DO PLAYER SPOTLIGHT
   // ========================================================
 
-  // Slider de Volume
+  // Slider de Volume (persiste preferência por streamer quando não for própria tela / anti-eco)
   spotlightVolumeSlider.addEventListener('input', (e) => {
     const val = parseFloat(e.target.value);
+    const isSelf = pinnedPeerId === socket?.id;
+    const isTransmitting = webrtc && webrtc.isSharingScreen;
+    const pinnedUser = getPinnedUsername();
+
     spotlightVideo.volume = val;
 
     if (val === 0) {
       spotlightVideo.muted = true;
       iconVolumeHigh.style.display = 'none';
       iconVolumeMuted.style.display = 'block';
-      if (pinnedPeerId === socket?.id) {
+      if (isSelf) {
         spotlightAudioIndicator.innerHTML = '<span class="audio-status-pill">🔇 Sua tela (áudio silenciado para você não ter eco • Transmitindo normalmente)</span>';
+      } else if (!isTransmitting) {
+        saveAudioPref(pinnedUser, { muted: true, volume: 0 });
+        spotlightAudioIndicator.innerHTML = '<span class="audio-status-pill" style="color: var(--text-dim);">🔇 Mutado por você</span>';
       }
     } else {
       spotlightVideo.muted = false;
       iconVolumeHigh.style.display = 'block';
       iconVolumeMuted.style.display = 'none';
-      if (pinnedPeerId === socket?.id) {
+      if (spotlightUnmutePrompt) spotlightUnmutePrompt.style.display = 'none';
+      if (isSelf) {
         spotlightAudioIndicator.innerHTML = '<span class="audio-status-pill" style="color: var(--warning);">🔊 Sua tela (áudio local ativo • cuidado com eco)</span>';
+      } else if (!isTransmitting) {
+        saveAudioPref(pinnedUser, { muted: false, volume: val });
+        spotlightAudioIndicator.innerHTML = '<span class="audio-status-pill">🔊 Áudio ativo</span>';
       }
     }
   });
 
-  // Botão de Mutar/Desmutar
+  // Botão de Mutar/Desmutar (persiste preferência por streamer)
   btnSpotlightMute.addEventListener('click', () => {
+    const isSelf = pinnedPeerId === socket?.id;
+    const isTransmitting = webrtc && webrtc.isSharingScreen;
+    const pinnedUser = getPinnedUsername();
+
     if (spotlightVideo.muted) {
       spotlightVideo.muted = false;
-      const targetVol = parseFloat(spotlightVolumeSlider.value) || 0.8;
+      const savedVol = getAudioPref(pinnedUser).volume;
+      const currentSlider = parseFloat(spotlightVolumeSlider.value);
+      const targetVol = currentSlider > 0 ? currentSlider : (savedVol > 0 ? savedVol : 0.8);
       spotlightVideo.volume = targetVol;
       spotlightVolumeSlider.value = targetVol;
       iconVolumeHigh.style.display = 'block';
       iconVolumeMuted.style.display = 'none';
+      if (spotlightUnmutePrompt) spotlightUnmutePrompt.style.display = 'none';
 
-      if (pinnedPeerId === socket?.id) {
+      if (isSelf) {
         spotlightAudioIndicator.innerHTML = '<span class="audio-status-pill" style="color: var(--warning);">🔊 Sua tela (áudio local ativo • cuidado com eco)</span>';
         showNotice('🔊 Áudio da sua tela ativado no player local. Cuidado com microfonia se não estiver usando fone.', 'warning');
+      } else if (!isTransmitting) {
+        saveAudioPref(pinnedUser, { muted: false, volume: targetVol });
+        spotlightAudioIndicator.innerHTML = '<span class="audio-status-pill">🔊 Áudio ativo</span>';
       }
     } else {
       spotlightVideo.muted = true;
       iconVolumeHigh.style.display = 'none';
       iconVolumeMuted.style.display = 'block';
 
-      if (pinnedPeerId === socket?.id) {
+      if (isSelf) {
         spotlightAudioIndicator.innerHTML = '<span class="audio-status-pill">🔇 Sua tela (áudio silenciado para você não ter eco • Transmitindo normalmente)</span>';
+      } else if (!isTransmitting) {
+        saveAudioPref(pinnedUser, { muted: true });
+        spotlightAudioIndicator.innerHTML = '<span class="audio-status-pill" style="color: var(--text-dim);">🔇 Mutado por você</span>';
       }
     }
   });
+
+  // Botão "Parar de assistir" no player
+  if (btnSpotlightLeave) {
+    btnSpotlightLeave.addEventListener('click', () => {
+      stopWatchingCurrentStream();
+    });
+  }
 
   // Botão de Tela Cheia
   btnSpotlightFullscreen.addEventListener('click', () => {
@@ -920,8 +1202,9 @@ document.addEventListener('DOMContentLoaded', () => {
       iconStartShare.style.display = 'none';
       iconStopShare.style.display = 'block';
       btnToggleShareText.textContent = 'Parar Compartilhamento';
+      if (btnEmptyStartShareText) btnEmptyStartShareText.textContent = 'Parar Compartilhamento';
 
-      // Proteção contra eco mútuo (Opção A): silencia stream que o usuário estiver assistindo
+      // Proteção contra eco mútuo (Opção A): silencia stream assistida sem sobrescrever streamAudioPrefs
       if (pinnedPeerId && pinnedPeerId !== socket?.id && spotlightVideo && spotlightVideo.srcObject) {
         spotlightVideo.muted = true;
         if (spotlightAudioIndicator) {
@@ -935,13 +1218,23 @@ document.addEventListener('DOMContentLoaded', () => {
       iconStartShare.style.display = 'block';
       iconStopShare.style.display = 'none';
       btnToggleShareText.textContent = 'Compartilhar Tela';
+      if (btnEmptyStartShareText) btnEmptyStartShareText.textContent = 'Iniciar Transmissão';
 
-      // Restaura áudio da stream assistida se o volume não estiver zerado
+      // Restaura áudio da stream assistida respeitando a preferência salva do usuário (streamAudioPrefs)
       if (pinnedPeerId && pinnedPeerId !== socket?.id && spotlightVideo && spotlightVideo.srcObject) {
-        const currentVol = parseFloat(spotlightVolumeSlider?.value || 1);
-        if (currentVol > 0) {
-          spotlightVideo.muted = false;
-          spotlightVideo.volume = currentVol;
+        const pref = getAudioPref(getPinnedUsername());
+        const effectiveMuted = pref.muted || pref.volume === 0;
+        spotlightVolumeSlider.value = pref.volume;
+        spotlightVideo.volume = pref.volume;
+        spotlightVideo.muted = effectiveMuted;
+
+        if (effectiveMuted) {
+          if (iconVolumeHigh) iconVolumeHigh.style.display = 'none';
+          if (iconVolumeMuted) iconVolumeMuted.style.display = 'block';
+          if (spotlightAudioIndicator) {
+            spotlightAudioIndicator.innerHTML = '<span class="audio-status-pill" style="color: var(--text-dim);">🔇 Mutado por você</span>';
+          }
+        } else {
           if (iconVolumeHigh) iconVolumeHigh.style.display = 'block';
           if (iconVolumeMuted) iconVolumeMuted.style.display = 'none';
           if (spotlightAudioIndicator) {
@@ -1394,7 +1687,7 @@ document.addEventListener('DOMContentLoaded', () => {
     },
 
     getActivePeersList() {
-      return Array.from(activeStreams.keys());
+      return Array.from(availableStreams.keys());
     },
 
     onStreamPinned(peerId, user) {
@@ -1433,7 +1726,8 @@ document.addEventListener('DOMContentLoaded', () => {
     checkAudioAutoplay() {
       if (!this.isTV || !spotlightVideo) return;
       const overlay = document.getElementById('tv-audio-unlock-overlay');
-      if (spotlightVideo.muted && spotlightVideo.srcObject && !webrtc?.isSharingScreen) {
+      const userMuted = getAudioPref(getPinnedUsername()).muted;
+      if (spotlightVideo.muted && spotlightVideo.srcObject && !webrtc?.isSharingScreen && !userMuted) {
         spotlightVideo.muted = false;
         spotlightVideo.play().catch(() => {
           spotlightVideo.muted = true;
@@ -1455,11 +1749,14 @@ document.addEventListener('DOMContentLoaded', () => {
     },
 
     updateSwitcher() {
+      // Não renderiza cards da TV quando o Modo TV está desativado (zero custo de DOM/GPU)
+      if (!this.isTV) return;
+
       const container = document.getElementById('tv-stream-cards-track');
       const badge = document.getElementById('tv-active-count-badge');
       if (!container) return;
 
-      const entries = Array.from(activeStreams.entries());
+      const entries = Array.from(availableStreams.entries());
       if (badge) {
         badge.textContent = entries.length + ' ao vivo';
       }
@@ -1470,8 +1767,10 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
-      entries.forEach(([peerId, data], index) => {
-        const { stream, user } = data;
+      entries.forEach(([peerId, info], index) => {
+        const user = info.user;
+        const username = user?.username || 'streamer';
+        const initials = username.substring(0, 2).toUpperCase();
         const isCurrent = (peerId === pinnedPeerId);
 
         const card = document.createElement('div');
@@ -1486,13 +1785,11 @@ document.addEventListener('DOMContentLoaded', () => {
         topBar.innerHTML = '<span class="tv-card-channel-tag">CANAL ' + (index + 1) + '</span><span class="live-pill" style="font-size: 0.68rem; padding: 2px 7px;">AO VIVO</span>';
         card.appendChild(topBar);
 
-        // Mini preview video
-        const video = document.createElement('video');
-        video.autoplay = true;
-        video.muted = true;
-        video.playsInline = true;
-        video.srcObject = stream;
-        card.appendChild(video);
+        // Fundo estático leve (substitui <video> oculto em background)
+        const staticBg = document.createElement('div');
+        staticBg.className = 'tv-card-static-bg';
+        staticBg.innerHTML = '<div class="tv-card-static-avatar">' + escapeHtml(initials) + '</div>';
+        card.appendChild(staticBg);
 
         // Overlay & Content
         const overlay = document.createElement('div');
@@ -1501,12 +1798,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const content = document.createElement('div');
         content.className = 'tv-stream-card-content';
-        content.innerHTML = '<div class="tv-stream-card-name">@' + (user?.username || 'streamer') + '</div><div class="tv-card-status-label">' + (isCurrent ? '★ ASSISTINDO AGORA' : 'Pressione [OK] para sintonizar') + '</div>';
+        content.innerHTML = '<div class="tv-stream-card-name">@' + escapeHtml(username) + '</div><div class="tv-card-status-label">' + (isCurrent ? '★ ASSISTINDO AGORA' : 'Pressione [OK] para assistir') + '</div>';
         card.appendChild(content);
 
         card.addEventListener('click', () => {
           this.focusedIndex = index;
-          pinStream(peerId);
+          selectStreamToWatch(peerId);
           this.showHUD();
         });
 
@@ -1516,14 +1813,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     switchChannel(delta) {
       const peers = this.getActivePeersList();
-      if (peers.length <= 1) return;
+      if (peers.length === 0) return;
 
       let currentIdx = peers.indexOf(pinnedPeerId);
-      if (currentIdx === -1) currentIdx = 0;
+      if (currentIdx === -1) {
+        this.focusedIndex = 0;
+        selectStreamToWatch(peers[0]);
+        this.showHUD();
+        return;
+      }
+      if (peers.length === 1) return;
 
       let nextIdx = (currentIdx + delta + peers.length) % peers.length;
       this.focusedIndex = nextIdx;
-      pinStream(peers[nextIdx]);
+      selectStreamToWatch(peers[nextIdx]);
       this.showHUD();
     },
 
@@ -1584,7 +1887,7 @@ document.addEventListener('DOMContentLoaded', () => {
           return;
         }
         if (peers.length > 0) {
-          pinStream(peers[this.focusedIndex % peers.length]);
+          selectStreamToWatch(peers[this.focusedIndex % peers.length]);
         }
         this.showHUD();
         return;
@@ -1605,7 +1908,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (peers[targetIdx]) {
           e.preventDefault();
           this.focusedIndex = targetIdx;
-          pinStream(peers[targetIdx]);
+          selectStreamToWatch(peers[targetIdx]);
           this.showHUD();
         }
         return;

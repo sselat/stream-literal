@@ -214,7 +214,7 @@ const API = {
     return data;
   },
 
-  async getIceServers() {
+  async getIceServers(forceRefresh = false) {
     const fallback = {
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
@@ -226,7 +226,8 @@ const API = {
     };
 
     try {
-      const res = await fetch(`${this.getServerUrl()}/api/ice-servers`, {
+      const qs = forceRefresh ? '?refresh=1' : '';
+      const res = await fetch(`${this.getServerUrl()}/api/ice-servers${qs}`, {
         headers: this.getHeaders(),
         signal: AbortSignal.timeout(4000)
       });
