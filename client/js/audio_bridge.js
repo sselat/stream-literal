@@ -159,10 +159,17 @@ class AudioBridge {
     const sampleRate = result.sample_rate || 48000;
 
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    this.audioCtx = new AudioContextClass({
-      sampleRate: sampleRate,
-      latencyHint: 'interactive'
-    });
+    try {
+      this.audioCtx = new AudioContextClass({
+        sampleRate: sampleRate,
+        latencyHint: 'interactive'
+      });
+    } catch (ctxErr) {
+      console.warn(`⚠️ [AudioBridge] AudioContext rejeitou ${sampleRate}Hz; usando taxa padrão do sistema:`, ctxErr?.message || ctxErr);
+      this.audioCtx = new AudioContextClass({
+        latencyHint: 'interactive'
+      });
+    }
 
     if (this.audioCtx.state === 'suspended') {
       await this.audioCtx.resume();

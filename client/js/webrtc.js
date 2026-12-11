@@ -41,6 +41,9 @@ class WebRTCManager {
     // Timers para ocultar barra nativa do Chromium após iniciar captura no Desktop
     this.hideBarTimers = [];
 
+    // Histórico leve para cálculo de bitrate real (Mbps) no getReceiveStats
+    this.lastReceiveSamples = new Map();
+
     this.hasTurn = false;
     this.iceLoadedAt = 0;
     this.rtcConfig = {
@@ -420,6 +423,10 @@ class WebRTCManager {
   async startScreenShare(_existingPeers = [], _ignoredExes = ['discord.exe', 'stream-literal.exe']) {
     let capturedStream = null;
     let audioFailed = false;
+    let audioErrorDetail = '';
+    let rustAudioError = '';
+
+    const isDesktop = typeof API !== 'undefined' && API.isDesktopApp() && window.AudioBridge?.isSupported();
 
     const videoConstraints = {
       cursor: 'always',
@@ -439,20 +446,44 @@ class WebRTCManager {
         }
       });
     } catch (err) {
-      if (err.name === 'NotReadableError' || err.name === 'OverconstrainedError' || (err.message && err.message.toLowerCase().includes('audio'))) {
-        console.warn('⚠️ Falha com constraints de áudio estendidas; tentando fallback apenas vídeo...', err);
-        audioFailed = true;
+      const errName = err?.name || 'Error';
+      const errMsg = err?.message || '';
+      const isAudioOrSourceErr =
+        errName === 'NotReadableError' ||
+        errName === 'OverconstrainedError' ||
+        errName === 'NotSupportedError' ||
+        errMsg.toLowerCase().includes('audio');
 
-        try {
-          capturedStream = await navigator.mediaDevices.getDisplayMedia({
-            video: videoConstraints,
-            audio: false
-          });
-        } catch (fallbackErr) {
-          console.warn('Compartilhamento cancelado pelo usuário:', fallbackErr);
-          this.isSharingScreen = false;
-          this.onStreamingStateChanged(false);
-          return false;
+      if (isAudioOrSourceErr) {
+        audioErrorDetail = `${errName}${errMsg ? `: ${errMsg}` : ''}`;
+        console.warn('⚠️ Falha ao iniciar captura com áudio via Chromium:', audioErrorDetail, err);
+
+        // No navegador web, se foi OverconstrainedError, tenta audio: true simples antes de desistir do som
+        if (!isDesktop && errName === 'OverconstrainedError') {
+          try {
+            capturedStream = await navigator.mediaDevices.getDisplayMedia({
+              video: videoConstraints,
+              audio: true
+            });
+          } catch (simpleAudioErr) {
+            audioErrorDetail = `${simpleAudioErr?.name || 'Error'}${simpleAudioErr?.message ? `: ${simpleAudioErr.message}` : ''}`;
+            console.warn('⚠️ Fallback audio: true também falhou; tentando apenas vídeo...', audioErrorDetail);
+          }
+        }
+
+        if (!capturedStream) {
+          audioFailed = true;
+          try {
+            capturedStream = await navigator.mediaDevices.getDisplayMedia({
+              video: videoConstraints,
+              audio: false
+            });
+          } catch (fallbackErr) {
+            console.warn('Compartilhamento cancelado pelo usuário:', fallbackErr);
+            this.isSharingScreen = false;
+            this.onStreamingStateChanged(false);
+            return false;
+          }
         }
       } else {
         console.warn('Compartilhamento cancelado pelo usuário ou não permitido:', err);
@@ -482,9 +513,9 @@ class WebRTCManager {
     // No App Desktop, agenda a ocultação da barra flutuante nativa do Chromium (tela, barra de tarefas e Alt+Tab)
     this.scheduleHideShareBar();
 
-    // 2. Se estiver no App Desktop e o usuário marcou a opção de transmitir som:
-    const isDesktop = typeof API !== 'undefined' && API.isDesktopApp() && window.AudioBridge?.isSupported();
-    const userWantsAudio = capturedStream.getAudioTracks().length > 0;
+    // 2. Se estiver no App Desktop e o usuário pediu áudio (incluindo quando o loopback do Chromium
+    // falhou e caiu no 2º pop-up — pois no Desktop o áudio vem do nosso motor WASAPI nativo em Rust!):
+    const userWantsAudio = capturedStream.getAudioTracks().length > 0 || audioFailed;
 
     if (isDesktop && userWantsAudio) {
       try {
@@ -521,15 +552,16 @@ class WebRTCManager {
           // Modo Tela Inteira: captura som do sistema com exclusão automática do Discord
           audioResult = await window.AudioBridge.start(['discord.exe', 'stream-literal.exe'], true);
           if (this.onNotice) {
+            const recoveredPrefix = audioFailed ? 'Áudio recuperado pelo motor nativo! ' : '';
             if (audioResult?.info?.target_exe) {
               const target = audioResult.info.target_exe.toLowerCase();
               if (target.includes('discord')) {
-                this.onNotice('Transmissão de Tela Inteira iniciada! O Discord está silenciado automaticamente para proteger sua chamada de voz.', 'info');
+                this.onNotice(`${recoveredPrefix}Transmissão de Tela Inteira iniciada! O Discord está silenciado automaticamente para proteger sua chamada de voz.`, 'info');
               } else {
-                this.onNotice(`Transmissão de Tela Inteira iniciada! Áudio de "${audioResult.info.target_exe}" silenciado da transmissão.`, 'info');
+                this.onNotice(`${recoveredPrefix}Transmissão de Tela Inteira iniciada! Áudio de "${audioResult.info.target_exe}" silenciado da transmissão.`, 'info');
               }
             } else {
-              this.onNotice('Transmissão de Tela Inteira iniciada com áudio do sistema.', 'info');
+              this.onNotice(`${recoveredPrefix}Transmissão de Tela Inteira iniciada com áudio do sistema.`, 'info');
             }
           }
         }
@@ -543,7 +575,8 @@ class WebRTCManager {
           console.log('🎉 Áudio acoplado com sucesso:', audioResult.info);
         }
       } catch (audioErr) {
-        console.warn('⚠️ Loopback Rust não iniciou, mantendo áudio padrão do sistema:', audioErr);
+        rustAudioError = audioErr?.message || String(audioErr);
+        console.warn('⚠️ Loopback Rust não iniciou, mantendo áudio padrão do sistema:', rustAudioError, audioErr);
       }
     }
 
@@ -552,10 +585,18 @@ class WebRTCManager {
     this.onStreamingStateChanged(true);
 
     const hasAudioTrack = this.localStream.getAudioTracks().length > 0;
-    if (audioFailed || !hasAudioTrack) {
-      console.log('ℹ️ Transmissão iniciada apenas com vídeo.');
+    if (!hasAudioTrack) {
+      console.log('ℹ️ Transmissão iniciada apenas com vídeo.', { audioFailed, audioErrorDetail, rustAudioError });
       if (this.onNotice) {
-        this.onNotice('Transmissão iniciada sem som. Para transmitir áudio, marque a opção "Compartilhar áudio do sistema" na janela de seleção.', 'warning');
+        if (audioFailed) {
+          const details = [
+            audioErrorDetail ? `Chromium: ${audioErrorDetail}` : null,
+            rustAudioError ? `WASAPI: ${rustAudioError}` : null
+          ].filter(Boolean).join(' | ');
+          this.onNotice(`Não foi possível capturar o áudio do sistema (${details || 'erro no dispositivo de áudio'}). Transmissão iniciada sem som.`, 'warning');
+        } else {
+          this.onNotice('Transmissão iniciada sem som. Para transmitir áudio, marque a opção "Compartilhar áudio do sistema" na janela de seleção.', 'warning');
+        }
       }
     }
 
@@ -1011,6 +1052,8 @@ class WebRTCManager {
         fps: 0,
         framesDecoded: 0,
         bytesReceived: 0,
+        bitrateMbps: null,
+        packetsLost: 0,
         route: 'P2P',
         codec: '',
         profile: '',
@@ -1024,6 +1067,7 @@ class WebRTCManager {
       const codecs = new Map();
       let selectedPairId = null;
       let videoCodecId = null;
+      let inboundTimestamp = 0;
 
       stats.forEach((report) => {
         if (report.type === 'local-candidate') localCands.set(report.id, report);
@@ -1038,10 +1082,24 @@ class WebRTCManager {
           result.fps = Math.round(report.framesPerSecond || 0);
           result.framesDecoded = report.framesDecoded || 0;
           result.bytesReceived = report.bytesReceived || 0;
+          result.packetsLost = report.packetsLost || 0;
           result.decoder = report.decoderImplementation || '';
           videoCodecId = report.codecId || null;
+          inboundTimestamp = report.timestamp || Date.now();
         }
       });
+
+      if (result.bytesReceived > 0 && inboundTimestamp > 0) {
+        const prev = this.lastReceiveSamples.get(streamerId);
+        if (prev && inboundTimestamp > prev.ts && result.bytesReceived >= prev.bytes) {
+          const dtSec = (inboundTimestamp - prev.ts) / 1000;
+          if (dtSec > 0.2) {
+            const mbps = ((result.bytesReceived - prev.bytes) * 8) / (dtSec * 1_000_000);
+            result.bitrateMbps = Number(mbps.toFixed(1));
+          }
+        }
+        this.lastReceiveSamples.set(streamerId, { bytes: result.bytesReceived, ts: inboundTimestamp });
+      }
 
       if (videoCodecId && codecs.has(videoCodecId)) {
         const c = codecs.get(videoCodecId);
@@ -1139,6 +1197,7 @@ class WebRTCManager {
   closeReceiveConnection(streamerId, preserveQueue = false) {
     const key = `receive_${streamerId}`;
     this.clearDisconnectTimer(key);
+    this.lastReceiveSamples.delete(streamerId);
     const pc = this.receiveConnections.get(streamerId);
     if (pc) {
       this.receiveConnections.delete(streamerId);
@@ -1159,6 +1218,7 @@ class WebRTCManager {
       try { pc.close(); } catch {}
     });
     this.receiveConnections.clear();
+    this.lastReceiveSamples.clear();
     this.iceCandidateQueues.clear();
     this.iceRestartAttempted.clear();
   }

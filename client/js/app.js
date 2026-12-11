@@ -904,8 +904,10 @@ document.addEventListener('DOMContentLoaded', () => {
           const badgeText = `${resLabel}${fpsPart}${routePart}`;
           const tooltipParts = [];
           if (stats.codec) tooltipParts.push(`Codec: ${stats.codec}${stats.profile ? ` (${stats.profile})` : ''}`);
+          if (typeof stats.bitrateMbps === 'number') tooltipParts.push(`Taxa: ${stats.bitrateMbps.toFixed(1)} Mbps`);
           if (stats.decoder) tooltipParts.push(`Decoder: ${stats.decoder}`);
           if (typeof stats.rttMs === 'number') tooltipParts.push(`Ping: ${stats.rttMs} ms`);
+          if (stats.packetsLost > 0) tooltipParts.push(`Perda: ${stats.packetsLost} pkts`);
           if (stats.route) tooltipParts.push(`Rota: ${stats.route}`);
           const tooltipText = tooltipParts.join(' • ');
 
@@ -1679,7 +1681,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // VERSÃO DO APP E NOTIFICAÇÃO DO ATUALIZADOR (TAURI)
   // ========================================================
   async function initAppVersion() {
-    let ver = 'v1.1.2';
+    let ver = 'v1.1.3';
     try {
       if (window.__TAURI__ && window.__TAURI__.core) {
         const nativeVer = await window.__TAURI__.core.invoke('get_app_version');
