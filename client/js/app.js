@@ -259,11 +259,14 @@ document.addEventListener('DOMContentLoaded', () => {
   function showLoginView() {
     loginContainer.style.display = 'flex';
     roomContainer.style.display = 'none';
+    window.LoginFX?.resume();
   }
 
   function showRoomView() {
     loginContainer.style.display = 'none';
     roomContainer.style.display = 'flex';
+    window.LoginFX?.setWarping(false);
+    window.LoginFX?.pause();
 
     // Preenche dados do usuário logado (Desktop + Drawer Mobile)
     const initials = currentUser.username.substring(0, 2).toUpperCase();
@@ -292,7 +295,8 @@ document.addEventListener('DOMContentLoaded', () => {
     e.preventDefault();
     loginError.style.display = 'none';
     btnLogin.disabled = true;
-    btnLogin.innerHTML = '<span>Entrando...</span>';
+    btnLogin.innerHTML = '<span>Conectando à Base Estelar...</span>';
+    window.LoginFX?.setWarping(true);
 
     const username = document.getElementById('username').value.trim();
     const password = document.getElementById('password').value;
@@ -309,9 +313,11 @@ document.addEventListener('DOMContentLoaded', () => {
       showRoomView();
       connectSocket();
     } catch (err) {
+      window.LoginFX?.setWarping(false);
       loginError.textContent = err.message;
       loginError.style.display = 'block';
     } finally {
+      window.LoginFX?.setWarping(false);
       btnLogin.disabled = false;
       btnLogin.innerHTML = '<span>Entrar na Sala</span>';
     }
@@ -1683,7 +1689,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // VERSÃO DO APP E NOTIFICAÇÃO DO ATUALIZADOR (TAURI)
   // ========================================================
   async function initAppVersion() {
-    let ver = 'v1.1.4';
+    let ver = 'v1.1.5';
     try {
       if (window.__TAURI__ && window.__TAURI__.core) {
         const nativeVer = await window.__TAURI__.core.invoke('get_app_version');
@@ -1700,27 +1706,78 @@ document.addEventListener('DOMContentLoaded', () => {
     if (drawerVerEl) drawerVerEl.textContent = ver;
   }
 
+  let updaterHideTimer = null;
+  let updaterCountdownInterval = null;
+
+  function ensureUpdaterToast() {
+    let toast = document.getElementById('updater-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'updater-toast';
+      toast.className = 'updater-toast';
+      document.body.appendChild(toast);
+    }
+    return toast;
+  }
+
+  function hideUpdaterToastDelayed(delayMs) {
+    if (updaterHideTimer) clearTimeout(updaterHideTimer);
+    updaterHideTimer = setTimeout(() => {
+      const toast = document.getElementById('updater-toast');
+      if (toast) toast.classList.remove('visible');
+    }, delayMs);
+  }
+
   function handleUpdaterEvent(payload) {
     if (!payload) return;
 
-    if (payload.stage === 'downloading') {
-      let toast = document.getElementById('updater-toast');
-      if (!toast) {
-        toast = document.createElement('div');
-        toast.id = 'updater-toast';
-        toast.className = 'updater-toast';
-        document.body.appendChild(toast);
-      }
+    if (updaterHideTimer) {
+      clearTimeout(updaterHideTimer);
+      updaterHideTimer = null;
+    }
+
+    if (payload.stage === 'checking') {
+      const toast = ensureUpdaterToast();
+      toast.className = 'updater-toast stage-checking';
+      toast.innerHTML = `
+        <div class="updater-toast-content">
+          <div class="updater-spinner"></div>
+          <div class="updater-texts">
+            <div class="updater-title">Checando atualizações...</div>
+            <div class="updater-desc">Consultando a Base Estelar por novas versões</div>
+          </div>
+        </div>
+      `;
+      requestAnimationFrame(() => toast.classList.add('visible'));
+    } else if (payload.stage === 'up_to_date') {
+      const toast = ensureUpdaterToast();
+      toast.className = 'updater-toast stage-up-to-date visible';
+      toast.innerHTML = `
+        <div class="updater-toast-content">
+          <span class="updater-icon-check">✅</span>
+          <div class="updater-texts">
+            <div class="updater-title">Stream Literal atualizado (v${payload.version || '1.1.5'})</div>
+            <div class="updater-desc">Nenhuma atualização pendente no momento</div>
+          </div>
+        </div>
+      `;
+      hideUpdaterToastDelayed(3500);
+    } else if (payload.stage === 'downloading') {
+      const pct = typeof payload.progress === 'number' ? Math.max(0, Math.min(100, Math.round(payload.progress))) : null;
+      const toast = ensureUpdaterToast();
+      toast.className = 'updater-toast stage-downloading visible';
       toast.innerHTML = `
         <div class="updater-toast-content">
           <div class="updater-spinner"></div>
           <div class="updater-texts">
             <div class="updater-title">Atualização encontrada (v${payload.version})</div>
-            <div class="updater-desc">Baixando melhorias em segundo plano...</div>
+            <div class="updater-desc">${pct !== null ? `Baixando nova versão... ${pct}%` : 'Baixando melhorias da Base Estelar...'}</div>
           </div>
         </div>
+        <div class="updater-download-bar">
+          <div class="updater-download-fill" style="width: ${pct !== null ? pct : 18}%;"></div>
+        </div>
       `;
-      toast.classList.add('visible');
     } else if (payload.stage === 'ready') {
       const toast = document.getElementById('updater-toast');
       if (toast) toast.classList.remove('visible');
@@ -1728,46 +1785,93 @@ document.addEventListener('DOMContentLoaded', () => {
       const modal = document.getElementById('updater-modal');
       const modalVer = document.getElementById('updater-modal-ver');
       const countdownNum = document.getElementById('updater-countdown-num');
+      const countdownText = document.getElementById('updater-countdown-text');
+      const progressFill = document.getElementById('updater-modal-progress-fill');
       const btnRestart = document.getElementById('btn-restart-now');
 
+      const totalSeconds = Number(payload.countdownSeconds) || 6;
       if (modalVer) modalVer.textContent = `v${payload.version}`;
+      if (countdownText) {
+        countdownText.innerHTML = `Aplicando e reiniciando em <strong id="updater-countdown-num">${totalSeconds}</strong> segundos...`;
+      }
+      if (progressFill) {
+        progressFill.style.animation = 'none';
+        void progressFill.offsetWidth;
+        progressFill.style.animation = `updaterCountdown ${totalSeconds}s linear forwards`;
+      }
       if (modal) modal.style.display = 'flex';
 
-      let secondsLeft = 6;
-      const interval = setInterval(() => {
+      if (updaterCountdownInterval) clearInterval(updaterCountdownInterval);
+      let secondsLeft = totalSeconds;
+      updaterCountdownInterval = setInterval(() => {
         secondsLeft--;
-        if (countdownNum) countdownNum.textContent = secondsLeft;
+        const numEl = document.getElementById('updater-countdown-num') || countdownNum;
+        if (numEl) numEl.textContent = Math.max(0, secondsLeft);
         if (secondsLeft <= 0) {
-          clearInterval(interval);
+          clearInterval(updaterCountdownInterval);
+          updaterCountdownInterval = null;
         }
       }, 1000);
 
       if (btnRestart) {
+        btnRestart.disabled = false;
+        const btnSpan = btnRestart.querySelector('span');
+        if (btnSpan) btnSpan.textContent = 'Atualizar Agora';
         btnRestart.onclick = () => {
-          clearInterval(interval);
+          if (updaterCountdownInterval) {
+            clearInterval(updaterCountdownInterval);
+            updaterCountdownInterval = null;
+          }
           btnRestart.disabled = true;
-          btnRestart.querySelector('span').textContent = 'Reiniciando...';
+          if (btnSpan) btnSpan.textContent = 'Aplicando atualização...';
           if (window.__TAURI__ && window.__TAURI__.core) {
-            window.__TAURI__.core.invoke('restart_app').catch(err => {
-              console.warn('restart_app:', err);
-              window.location.reload();
+            window.__TAURI__.core.invoke('apply_pending_update').catch(err => {
+              console.warn('apply_pending_update:', err);
+              window.__TAURI__.core.invoke('restart_app').catch(() => window.location.reload());
             });
           } else {
             window.location.reload();
           }
         };
       }
+    } else if (payload.stage === 'installing') {
+      const countdownText = document.getElementById('updater-countdown-text');
+      const btnRestart = document.getElementById('btn-restart-now');
+      if (countdownText) countdownText.textContent = `Instalando versão v${payload.version || ''}... O app será reaberto em instantes.`;
+      if (btnRestart) {
+        btnRestart.disabled = true;
+        const btnSpan = btnRestart.querySelector('span');
+        if (btnSpan) btnSpan.textContent = 'Instalando...';
+      }
     } else if (payload.stage === 'error') {
-      const toast = document.getElementById('updater-toast');
-      if (toast) toast.classList.remove('visible');
+      const modal = document.getElementById('updater-modal');
+      if (modal) modal.style.display = 'none';
+      const toast = ensureUpdaterToast();
+      toast.className = 'updater-toast stage-error visible';
+      toast.innerHTML = `
+        <div class="updater-toast-content">
+          <span class="updater-icon-check">⚠️</span>
+          <div class="updater-texts">
+            <div class="updater-title">Não foi possível verificar atualizações</div>
+            <div class="updater-desc">Você pode continuar usando o app normalmente</div>
+          </div>
+        </div>
+      `;
+      hideUpdaterToastDelayed(4000);
     }
   }
 
-  if (window.__TAURI__ && window.__TAURI__.event) {
-    window.__TAURI__.event.listen('updater:status', (event) => {
-      if (event && event.payload) {
-        handleUpdaterEvent(event.payload);
-      }
+  if (window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.core) {
+    Promise.resolve(
+      window.__TAURI__.event.listen('updater:status', (event) => {
+        if (event && event.payload) {
+          handleUpdaterEvent(event.payload);
+        }
+      })
+    ).then(() => {
+      window.__TAURI__.core.invoke('check_for_updates').catch((err) => {
+        console.warn('check_for_updates:', err);
+      });
     });
   }
 
