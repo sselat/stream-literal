@@ -41,8 +41,15 @@ class WebRTCManager {
     // Timers para ocultar barra nativa do Chromium após iniciar captura no Desktop
     this.hideBarTimers = [];
 
-    // Histórico leve para cálculo de bitrate real (Mbps) no getReceiveStats
+    // Histórico leve para cálculo de bitrate real (Mbps) no getReceiveStats / getSendStats
     this.lastReceiveSamples = new Map();
+    this.lastSendSample = null;
+
+    // Detecção automática de aceleração AV1 em hardware (NVENC RTX 40xx/50xx, AMD RX 7000+, Intel Arc)
+    this.av1HardwareEncode = false;
+    this.av1HardwareDecode = false;
+    this.av1EncoderBlacklisted = false;
+    this.codecCapsReadyPromise = this.detectHardwareCodecCapabilities();
 
     this.hasTurn = false;
     this.iceLoadedAt = 0;
@@ -85,15 +92,86 @@ class WebRTCManager {
     await this.iceReadyPromise;
   }
 
-  /**
-   * Prioriza H.264 (aceleração de hardware NVENC/AMF/QuickSync/Mobile/TV),
-   * seguido de VP9 e VP8 como fallback, preservando RTX/RED/FEC.
-   */
-  applyVideoCodecPreferences(pc) {
+  async detectHardwareCodecCapabilities() {
     try {
-      const caps = RTCRtpSender.getCapabilities?.('video') || RTCRtpReceiver.getCapabilities?.('video');
+      const mc = navigator.mediaCapabilities;
+      if (!mc) return;
+
+      const av1VideoCfg = {
+        contentType: 'video/AV1',
+        width: 1920,
+        height: 1080,
+        bitrate: 10_000_000,
+        framerate: 60
+      };
+
+      if (typeof mc.encodingInfo === 'function') {
+        const enc = await mc.encodingInfo({ type: 'webrtc', video: av1VideoCfg }).catch(() => null);
+        this.av1HardwareEncode = Boolean(enc?.supported && enc?.powerEfficient);
+      }
+
+      if (typeof mc.decodingInfo === 'function') {
+        const dec = await mc.decodingInfo({ type: 'webrtc', video: av1VideoCfg }).catch(() => null);
+        this.av1HardwareDecode = Boolean(dec?.supported && dec?.powerEfficient);
+      }
+
+      console.log(
+        `🎬 [WebRTC] AV1 Hardware: encode=${this.av1HardwareEncode ? 'ON' : 'OFF'}, decode=${this.av1HardwareDecode ? 'ON' : 'OFF'}`
+      );
+    } catch (err) {
+      console.warn('[WebRTC] Falha ao detectar capacidades AV1:', err?.message || err);
+    }
+  }
+
+  /**
+   * Calcula o perfil de bitrate ideal por viewer para 1080p 60 FPS:
+   * - 1 viewer: 14 Mbps (máxima nitidez para jogos com partículas como PoE 2)
+   * - 2 viewers: 10 Mbps cada (20 Mbps total)
+   * - 3+ viewers: teto total ~22 Mbps dividido igualmente (mín. 5 Mbps)
+   */
+  getTargetVideoBitrateProfile(viewerCount = Math.max(1, this.sendConnections.size)) {
+    const count = Math.max(1, viewerCount);
+    if (count === 1) {
+      return { maxKbps: 14000, startKbps: 6000, minKbps: 2500 };
+    }
+    if (count === 2) {
+      return { maxKbps: 10000, startKbps: 5000, minKbps: 2000 };
+    }
+    const perViewer = Math.max(5000, Math.round(22000 / count));
+    return {
+      maxKbps: perViewer,
+      startKbps: Math.min(perViewer, 4000),
+      minKbps: 1500
+    };
+  }
+
+  /**
+   * Reajusta em tempo real o maxBitrate de todas as conexões de envio ativas
+   * conforme espectadores entram ou saem da stream (sem reiniciar a conexão).
+   */
+  rebalanceSendBitrates() {
+    if (!this.isSharingScreen || this.sendConnections.size === 0) return;
+    const { maxKbps } = this.getTargetVideoBitrateProfile(this.sendConnections.size);
+    this.sendConnections.forEach((pc) => {
+      if (pc && pc.connectionState !== 'closed') {
+        this.applyVideoSenderParameters(pc, maxKbps * 1000);
+      }
+    });
+  }
+
+  /**
+   * Prioriza AV1 em hardware (quando suportado com eficiência energética — ex.: RTX 40xx/50xx),
+   * seguido de H.264 High/Main Profile (NVENC/AMF/QuickSync/Mobile/TV), VP9 e VP8,
+   * preservando RTX/RED/FEC.
+   */
+  applyVideoCodecPreferences(pc, role = 'send') {
+    try {
+      const caps = role === 'receive'
+        ? (RTCRtpReceiver.getCapabilities?.('video') || RTCRtpSender.getCapabilities?.('video'))
+        : (RTCRtpSender.getCapabilities?.('video') || RTCRtpReceiver.getCapabilities?.('video'));
       if (!caps || !Array.isArray(caps.codecs) || caps.codecs.length === 0) return;
 
+      const av1 = [];
       const h264 = [];
       const vp9 = [];
       const vp8 = [];
@@ -104,6 +182,8 @@ class WebRTCManager {
         const mime = (codec.mimeType || '').toLowerCase();
         if (mime === 'video/rtx' || mime === 'video/red' || mime === 'video/ulpfec' || mime === 'video/flexfec-03') {
           aux.push(codec);
+        } else if (mime === 'video/av1') {
+          av1.push(codec);
         } else if (mime === 'video/h264') {
           h264.push(codec);
         } else if (mime === 'video/vp9') {
@@ -142,7 +222,16 @@ class WebRTCManager {
         return score(fb) - score(fa);
       });
 
-      const ordered = [...h264, ...vp9, ...vp8, ...others, ...aux];
+      const isTvMode = typeof document !== 'undefined' && document.documentElement?.classList?.contains('tv-mode');
+      const preferAv1 = role === 'receive'
+        ? (this.av1HardwareDecode && !isTvMode && av1.length > 0)
+        : (this.av1HardwareEncode && !this.av1EncoderBlacklisted && av1.length > 0);
+
+      // Quando este peer NÃO possui AV1 em hardware (encode no sender ou decode no receiver),
+      // omitimos AV1 das preferências para impedir que o outro peer force AV1 em software (CPU).
+      const ordered = preferAv1
+        ? [...av1, ...h264, ...vp9, ...vp8, ...others, ...aux]
+        : [...h264, ...vp9, ...vp8, ...others, ...aux];
       if (ordered.length === 0) return;
 
       const transceivers = pc.getTransceivers ? pc.getTransceivers() : [];
@@ -158,20 +247,65 @@ class WebRTCManager {
   }
 
   /**
-   * Configura parâmetros do sender de vídeo para 1080p 60 FPS nítido (até 8 Mbps)
+   * Rede de segurança: verifica 4s após conectar se AV1 realmente abriu em hardware.
+   * Se o Chromium tiver caído em libaom (CPU), faz fallback automático para H.264 High Profile.
+   */
+  scheduleEncoderHardwareCheck(pc, viewerPeerId) {
+    if (!this.av1HardwareEncode || this.av1EncoderBlacklisted) return;
+    setTimeout(async () => {
+      if (this.sendConnections.get(viewerPeerId) !== pc) return;
+      if (pc.iceConnectionState !== 'connected' && pc.iceConnectionState !== 'completed') return;
+      try {
+        const stats = await pc.getStats();
+        const codecs = new Map();
+        let outbound = null;
+        stats.forEach((r) => {
+          if (r.type === 'codec') codecs.set(r.id, r);
+          else if (r.type === 'outbound-rtp' && r.kind === 'video') outbound = r;
+        });
+        if (!outbound || !outbound.codecId) return;
+        const codecMime = (codecs.get(outbound.codecId)?.mimeType || '').toLowerCase();
+        const impl = (outbound.encoderImplementation || '').toLowerCase();
+        if (codecMime === 'video/av1' && (impl.includes('libaom') || impl.includes('software'))) {
+          console.warn(`⚠️ [WebRTC] AV1 abriu em software (${outbound.encoderImplementation}); alternando para H.264 em hardware...`);
+          this.av1EncoderBlacklisted = true;
+          this.applyVideoCodecPreferences(pc, 'send');
+          const { startKbps, minKbps } = this.getTargetVideoBitrateProfile(this.sendConnections.size);
+          const renegOffer = await pc.createOffer();
+          if (renegOffer.sdp) {
+            renegOffer.sdp = this.applyVideoBandwidthSdp(renegOffer.sdp, 14000, startKbps, minKbps);
+            renegOffer.sdp = this.applyOpusStereoSdp(renegOffer.sdp);
+          }
+          await pc.setLocalDescription(renegOffer);
+          this.socket.emit('webrtc-offer', {
+            toPeerId: viewerPeerId,
+            streamerId: this.socket.id,
+            offer: renegOffer
+          });
+        }
+      } catch (err) {
+        console.warn('[WebRTC] Verificação de encoder HW:', err?.message || err);
+      }
+    }, 4000);
+  }
+
+  /**
+   * Configura parâmetros do sender de vídeo para 1080p 60 FPS nítido com bitrate dinâmico
    * mantendo degradationPreference = 'balanced' (previne bug 480x269 no WebView2).
    */
-  async applyVideoSenderParameters(pc) {
+  async applyVideoSenderParameters(pc, maxBitrateBps = null) {
     const senders = pc.getSenders ? pc.getSenders() : [];
     const videoSender = senders.find((s) => s.track && s.track.kind === 'video');
     if (!videoSender || !videoSender.getParameters) return;
+
+    const targetBps = maxBitrateBps || (this.getTargetVideoBitrateProfile(this.sendConnections.size).maxKbps * 1000);
 
     try {
       const params = videoSender.getParameters();
       if (!params.encodings || params.encodings.length === 0) {
         params.encodings = [{}];
       }
-      params.encodings[0].maxBitrate = 8_000_000;
+      params.encodings[0].maxBitrate = targetBps;
       params.encodings[0].maxFramerate = 60;
       params.encodings[0].scaleResolutionDownBy = 1.0;
       params.encodings[0].priority = 'high';
@@ -185,7 +319,7 @@ class WebRTCManager {
         if (!params.encodings || params.encodings.length === 0) {
           params.encodings = [{}];
         }
-        params.encodings[0].maxBitrate = 8_000_000;
+        params.encodings[0].maxBitrate = targetBps;
         params.encodings[0].maxFramerate = 60;
         params.encodings[0].scaleResolutionDownBy = 1.0;
         params.degradationPreference = 'balanced';
@@ -198,10 +332,10 @@ class WebRTCManager {
 
   /**
    * Insere b=AS / b=TIAS na seção de vídeo (RFC 4566) e injeta x-google-start-bitrate /
-   * x-google-min-bitrate / x-google-max-bitrate no a=fmtp dos codecs de vídeo (H264/VP9/VP8/AV1)
+   * x-google-min-bitrate / x-google-max-bitrate no a=fmtp dos codecs de vídeo (AV1/H264/VP9/VP8)
    * para eliminar o início borrado (300 kbps padrão do GCC) ao abrir ou trocar de stream.
    */
-  applyVideoBandwidthSdp(sdp, maxKbps = 8000, startKbps = 4000, minKbps = 1500) {
+  applyVideoBandwidthSdp(sdp, maxKbps = 14000, startKbps = 6000, minKbps = 2500) {
     if (!sdp) return sdp;
     const maxBps = maxKbps * 1000;
     const sections = sdp.split(/\r?\nm=/);
@@ -614,7 +748,7 @@ class WebRTCManager {
     try {
       const queueKey = `send_${viewerPeerId}`;
       this.closeSendConnection(viewerPeerId);
-      await this.ensureFreshIceServers();
+      await Promise.all([this.ensureFreshIceServers(), this.codecCapsReadyPromise]);
 
       if (!this.isSharingScreen || !this.localStream) return;
 
@@ -630,8 +764,8 @@ class WebRTCManager {
         pc.addTrack(track, this.localStream);
       });
 
-      // Prioriza H.264 em hardware antes de criar a oferta
-      this.applyVideoCodecPreferences(pc);
+      // Prioriza AV1 em hardware (quando disponível) ou H.264 High Profile antes de criar a oferta
+      this.applyVideoCodecPreferences(pc, 'send');
 
       // Envia candidatos ICE para o espectador
       pc.onicecandidate = (event) => {
@@ -653,8 +787,10 @@ class WebRTCManager {
         if (iceState === 'connected' || iceState === 'completed') {
           this.clearDisconnectTimer(queueKey);
           this.iceRestartAttempted.delete(queueKey);
-          // Reaplica parâmetros após negociação concluída para garantir 1080p60 / 8 Mbps
-          this.applyVideoSenderParameters(pc);
+          // Rebalanceia bitrate de todas as conexões ativas (14 Mbps para 1 viewer, 10 Mbps para 2, etc.)
+          this.rebalanceSendBitrates();
+          // Verifica se AV1 abriu de fato em hardware (fallback automático para H.264 se cair em CPU)
+          this.scheduleEncoderHardwareCheck(pc, viewerPeerId);
         } else if (iceState === 'disconnected') {
           this.clearDisconnectTimer(queueKey);
           const timer = setTimeout(async () => {
@@ -664,9 +800,10 @@ class WebRTCManager {
               this.iceRestartAttempted.add(queueKey);
               try {
                 console.log(`🔄 [WebRTC] Tentando ICE Restart para viewer ${viewerPeerId}...`);
+                const { startKbps, minKbps } = this.getTargetVideoBitrateProfile(this.sendConnections.size);
                 const restartOffer = await pc.createOffer({ iceRestart: true });
                 if (restartOffer.sdp) {
-                  restartOffer.sdp = this.applyVideoBandwidthSdp(restartOffer.sdp, 8000);
+                  restartOffer.sdp = this.applyVideoBandwidthSdp(restartOffer.sdp, 14000, startKbps, minKbps);
                   restartOffer.sdp = this.applyOpusStereoSdp(restartOffer.sdp);
                 }
                 await pc.setLocalDescription(restartOffer);
@@ -703,11 +840,12 @@ class WebRTCManager {
       pc.oniceconnectionstatechange = handleSendState;
       pc.onconnectionstatechange = handleSendState;
 
-      await this.applyVideoSenderParameters(pc);
+      this.rebalanceSendBitrates();
 
+      const { startKbps, minKbps } = this.getTargetVideoBitrateProfile(this.sendConnections.size);
       const offer = await pc.createOffer();
       if (offer.sdp) {
-        offer.sdp = this.applyVideoBandwidthSdp(offer.sdp, 8000);
+        offer.sdp = this.applyVideoBandwidthSdp(offer.sdp, 14000, startKbps, minKbps);
         offer.sdp = this.applyOpusStereoSdp(offer.sdp);
       }
       await pc.setLocalDescription(offer);
@@ -740,11 +878,12 @@ class WebRTCManager {
       // Se já existe conexão ativa com o mesmo streamer (ex.: ICE Restart), renegocia in-place!
       if (existingPc && existingPc.signalingState !== 'closed' && existingPc.iceConnectionState !== 'failed') {
         try {
-          console.log(`🔄 [WebRTC] Renegociando oferta (ICE Restart) de @${fromUser?.username || streamerId}...`);
+          console.log(`🔄 [WebRTC] Renegociando oferta (ICE Restart / Codec) de @${fromUser?.username || streamerId}...`);
           await existingPc.setRemoteDescription(new RTCSessionDescription(offer));
+          this.applyVideoCodecPreferences(existingPc, 'receive');
           const restartAnswer = await existingPc.createAnswer();
           if (restartAnswer.sdp) {
-            restartAnswer.sdp = this.applyVideoBandwidthSdp(restartAnswer.sdp, 8000);
+            restartAnswer.sdp = this.applyVideoBandwidthSdp(restartAnswer.sdp, 14000);
             restartAnswer.sdp = this.applyOpusStereoSdp(restartAnswer.sdp);
           }
           await existingPc.setLocalDescription(restartAnswer);
@@ -765,7 +904,7 @@ class WebRTCManager {
         this.iceCandidateQueues.set(queueKey, []);
       }
 
-      await this.ensureFreshIceServers();
+      await Promise.all([this.ensureFreshIceServers(), this.codecCapsReadyPromise]);
 
       // Revalida após await se usuário ainda quer assistir esta stream
       if (this.watchingStreamerId && this.watchingStreamerId !== streamerId) {
@@ -870,7 +1009,7 @@ class WebRTCManager {
       pc.onconnectionstatechange = handleReceiveState;
 
       await pc.setRemoteDescription(new RTCSessionDescription(offer));
-      this.applyVideoCodecPreferences(pc);
+      this.applyVideoCodecPreferences(pc, 'receive');
 
       // Aplica candidatos ICE que chegaram antes da descrição remota
       const queue = this.iceCandidateQueues.get(queueKey) || [];
@@ -883,7 +1022,7 @@ class WebRTCManager {
 
       const answer = await pc.createAnswer();
       if (answer.sdp) {
-        answer.sdp = this.applyVideoBandwidthSdp(answer.sdp, 8000);
+        answer.sdp = this.applyVideoBandwidthSdp(answer.sdp, 14000);
         answer.sdp = this.applyOpusStereoSdp(answer.sdp);
       }
       await pc.setLocalDescription(answer);
@@ -1000,6 +1139,7 @@ class WebRTCManager {
         width: 0,
         height: 0,
         fps: 0,
+        bitrateMbps: null,
         codec: '',
         profile: '',
         encoder: '',
@@ -1009,6 +1149,8 @@ class WebRTCManager {
 
       const codecs = new Map();
       let videoCodecId = null;
+      let bytesSent = 0;
+      let outboundTs = 0;
 
       stats.forEach((report) => {
         if (report.type === 'codec') codecs.set(report.id, report);
@@ -1019,8 +1161,21 @@ class WebRTCManager {
           result.encoder = report.encoderImplementation || '';
           result.limitation = report.qualityLimitationReason || 'none';
           videoCodecId = report.codecId || null;
+          bytesSent = report.bytesSent || 0;
+          outboundTs = report.timestamp || Date.now();
         }
       });
+
+      if (bytesSent > 0 && outboundTs > 0) {
+        const prev = this.lastSendSample;
+        if (prev && prev.pc === activePc && outboundTs > prev.ts && bytesSent >= prev.bytes) {
+          const dtSec = (outboundTs - prev.ts) / 1000;
+          if (dtSec > 0.2) {
+            result.bitrateMbps = Number((((bytesSent - prev.bytes) * 8) / (dtSec * 1_000_000)).toFixed(1));
+          }
+        }
+        this.lastSendSample = { pc: activePc, bytes: bytesSent, ts: outboundTs };
+      }
 
       if (videoCodecId && codecs.has(videoCodecId)) {
         const c = codecs.get(videoCodecId);
@@ -1189,7 +1344,12 @@ class WebRTCManager {
     const pc = this.sendConnections.get(viewerPeerId);
     if (pc) {
       this.sendConnections.delete(viewerPeerId);
+      if (this.lastSendSample?.pc === pc) {
+        this.lastSendSample = null;
+      }
       try { pc.close(); } catch {}
+      // Ao sair um espectador, libera mais bitrate para os demais que continuam assistindo
+      this.rebalanceSendBitrates();
     }
     this.iceCandidateQueues.delete(key);
   }

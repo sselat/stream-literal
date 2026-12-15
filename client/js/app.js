@@ -871,7 +871,9 @@ document.addEventListener('DOMContentLoaded', () => {
           const fpsPart = sendStats.fps > 0 ? ` • ${sendStats.fps} FPS` : '';
           const tip = [
             sendStats.codec ? `Codec: ${sendStats.codec}${sendStats.profile ? ` (${sendStats.profile})` : ''}` : null,
+            typeof sendStats.bitrateMbps === 'number' ? `Taxa: ${sendStats.bitrateMbps.toFixed(1)} Mbps` : null,
             sendStats.encoder ? `Encoder: ${sendStats.encoder}` : null,
+            `Viewers: ${sendStats.viewers || 1}`,
             `Limite: ${sendStats.limitation || 'none'}`,
             capFps ? `Captura: ${capFps} FPS` : null
           ].filter(Boolean).join(' • ');
@@ -1681,7 +1683,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // VERSÃO DO APP E NOTIFICAÇÃO DO ATUALIZADOR (TAURI)
   // ========================================================
   async function initAppVersion() {
-    let ver = 'v1.1.3';
+    let ver = 'v1.1.4';
     try {
       if (window.__TAURI__ && window.__TAURI__.core) {
         const nativeVer = await window.__TAURI__.core.invoke('get_app_version');
