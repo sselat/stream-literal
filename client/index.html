@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Stream Literal — Compartilhamento de Tela Privado</title>
   <link rel="icon" type="image/png" href="assets/logo.png">
-  <link rel="stylesheet" href="css/style.css?v=1.1.6">
+  <link rel="stylesheet" href="css/style.css?v=1.1.7">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <!-- Socket.io client local bundle -->
-  <script src="js/socket.io.min.js?v=1.1.6"></script>
+  <script src="js/socket.io.min.js?v=1.1.7"></script>
   <!-- Detecção Imediata de Smart TV (Executa antes da renderização) -->
   <script>
     (function() {
@@ -155,7 +155,7 @@
 
     <!-- Tag da versão no canto inferior direito da tela de login -->
     <div class="login-version-tag">
-      <span class="app-version-badge" id="login-app-version">v1.1.6</span>
+      <span class="app-version-badge" id="login-app-version">v1.1.7</span>
     </div>
   </div>
 
@@ -166,8 +166,63 @@
     <header class="top-nav">
       <div class="nav-left">
         <div class="logo-badge">
-          <div class="nav-logo-capsule">
-            <img src="assets/logo.png" alt="Stream Literal Logo" class="nav-logo-img">
+          <div class="nav-logo-capsule nav-logo-orbital" title="Stream Literal">
+            <svg class="nav-orbit-rings" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="navRingGrad1" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.85" />
+                  <stop offset="50%" stop-color="#818cf8" stop-opacity="0.25" />
+                  <stop offset="100%" stop-color="#c084fc" stop-opacity="0.85" />
+                </linearGradient>
+                <linearGradient id="navRingGrad2" x1="100%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#e879f9" stop-opacity="0.6" />
+                  <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.6" />
+                </linearGradient>
+              </defs>
+              <ellipse cx="22" cy="22" rx="19.5" ry="7.2" transform="rotate(-24 22 22)" stroke="url(#navRingGrad1)" stroke-width="1.15" />
+              <ellipse cx="22" cy="22" rx="17" ry="6" transform="rotate(34 22 22)" stroke="url(#navRingGrad2)" stroke-width="0.9" opacity="0.65" />
+            </svg>
+            <span class="nav-orbit-track nav-orbit-track-1" aria-hidden="true">
+              <span class="nav-orbit-planet nav-planet-blue"></span>
+              <span class="nav-orbit-planet nav-planet-purple"></span>
+            </span>
+            <span class="nav-orbit-track nav-orbit-track-2" aria-hidden="true">
+              <span class="nav-orbit-planet nav-planet-cyan"></span>
+            </span>
+            <svg class="nav-emblem-svg" viewBox="0 0 100 100" fill="none" role="img" aria-label="Stream Literal Logo">
+              <defs>
+                <linearGradient id="navGalaxyFill" x1="10%" y1="5%" x2="90%" y2="95%">
+                  <stop offset="0%" stop-color="#38bdf8" />
+                  <stop offset="42%" stop-color="#4f46e5" />
+                  <stop offset="76%" stop-color="#9333ea" />
+                  <stop offset="100%" stop-color="#3b82f6" />
+                </linearGradient>
+                <radialGradient id="navNebulaInner" cx="58%" cy="44%" r="55%">
+                  <stop offset="0%" stop-color="#67e8f9" stop-opacity="0.72" />
+                  <stop offset="48%" stop-color="#818cf8" stop-opacity="0.25" />
+                  <stop offset="100%" stop-color="#1e1b4b" stop-opacity="0" />
+                </radialGradient>
+                <radialGradient id="navMagentaSpot" cx="76%" cy="72%" r="36%">
+                  <stop offset="0%" stop-color="#e879f9" stop-opacity="0.82" />
+                  <stop offset="100%" stop-color="#a855f7" stop-opacity="0" />
+                </radialGradient>
+                <clipPath id="navMascotClip">
+                  <path d="M77.5 23.8C71.8 21.2 65.7 19.3 59.3 18.2C58.5 19.6 57.6 21.5 57 23C50.2 22 43.4 22 36.7 23C36.1 21.5 35.1 19.6 34.3 18.2C27.9 19.3 21.8 21.2 16.1 23.8C4.6 41.1 1.5 58 3 74.6C10.6 80.2 18 83.6 25.3 85.8C27.1 83.3 28.7 80.7 30.1 77.9C27.4 76.9 24.9 75.7 22.5 74.3C23.1 73.8 23.7 73.3 24.3 72.8C39.2 79.7 55.4 79.7 70.1 72.8C70.7 73.3 71.3 73.8 71.9 74.3C69.5 75.7 67 76.9 64.3 77.9C65.7 80.7 67.3 83.3 69.1 85.8C76.4 83.6 83.8 80.2 91.4 74.6C93.2 55.3 88.3 38.6 77.5 23.8Z" />
+                </clipPath>
+              </defs>
+              <g clip-path="url(#navMascotClip)">
+                <rect x="0" y="10" width="100" height="82" fill="url(#navGalaxyFill)" />
+                <ellipse cx="52" cy="48" rx="46" ry="34" fill="url(#navNebulaInner)" />
+                <circle cx="72" cy="68" r="24" fill="url(#navMagentaSpot)" />
+                <circle cx="26" cy="42" r="1.8" fill="#ffffff" opacity="0.95" />
+                <circle cx="67" cy="41" r="1.6" fill="#ffffff" opacity="0.85" />
+              </g>
+              <path d="M77.5 23.8C71.8 21.2 65.7 19.3 59.3 18.2C58.5 19.6 57.6 21.5 57 23C50.2 22 43.4 22 36.7 23C36.1 21.5 35.1 19.6 34.3 18.2C27.9 19.3 21.8 21.2 16.1 23.8C4.6 41.1 1.5 58 3 74.6C10.6 80.2 18 83.6 25.3 85.8C27.1 83.3 28.7 80.7 30.1 77.9C27.4 76.9 24.9 75.7 22.5 74.3C23.1 73.8 23.7 73.3 24.3 72.8C39.2 79.7 55.4 79.7 70.1 72.8C70.7 73.3 71.3 73.8 71.9 74.3C69.5 75.7 67 76.9 64.3 77.9C65.7 80.7 67.3 83.3 69.1 85.8C76.4 83.6 83.8 80.2 91.4 74.6C93.2 55.3 88.3 38.6 77.5 23.8Z" stroke="rgba(186, 230, 253, 0.72)" stroke-width="2" />
+              <ellipse cx="34.5" cy="56.5" rx="8.8" ry="9.6" fill="#090e1d" stroke="rgba(147, 197, 253, 0.6)" stroke-width="1.5" />
+              <ellipse cx="60.5" cy="56.5" rx="8.8" ry="9.6" fill="#090e1d" stroke="rgba(216, 180, 254, 0.6)" stroke-width="1.5" />
+              <circle cx="32" cy="53.5" r="2.4" fill="#e0f2fe" opacity="0.9" />
+              <circle cx="58" cy="53.5" r="2.4" fill="#f3e8ff" opacity="0.9" />
+            </svg>
           </div>
           <span class="brand-title">Stream Literal</span>
         </div>
@@ -487,7 +542,7 @@
 
         <!-- Rodapé do menu lateral com versão do app -->
         <div class="sidebar-footer">
-          <span class="app-version-badge" id="sidebar-app-version">v1.1.6</span>
+          <span class="app-version-badge" id="sidebar-app-version">v1.1.7</span>
         </div>
       </aside>
 
@@ -558,7 +613,7 @@
 
         <div class="mobile-drawer-meta">
           <span>Stream Literal</span>
-          <span class="app-version-badge" id="mobile-drawer-version">v1.1.6</span>
+          <span class="app-version-badge" id="mobile-drawer-version">v1.1.7</span>
         </div>
       </div>
     </aside>
@@ -649,7 +704,7 @@
         <span class="updater-modal-icon">🚀</span>
       </div>
       <h2 id="updater-modal-title">Atualização Pronta!</h2>
-      <p id="updater-modal-message">A versão <strong id="updater-modal-ver">v1.1.6</strong> foi baixada e está pronta para instalar.</p>
+      <p id="updater-modal-message">A versão <strong id="updater-modal-ver">v1.1.7</strong> foi baixada e está pronta para instalar.</p>
       
       <div class="updater-countdown-container" id="updater-countdown-container">
         <p class="updater-countdown-text" id="updater-countdown-text">Aplicando e reiniciando em <strong id="updater-countdown-num">6</strong> segundos...</p>
@@ -665,11 +720,11 @@
   </div>
 
   <!-- Scripts da aplicação -->
-  <script src="js/config.js?v=1.1.6"></script>
-  <script src="js/api.js?v=1.1.6"></script>
-  <script src="js/audio_bridge.js?v=1.1.6"></script>
-  <script src="js/webrtc.js?v=1.1.6"></script>
-  <script src="js/login_fx.js?v=1.1.6"></script>
-  <script src="js/app.js?v=1.1.6"></script>
+  <script src="js/config.js?v=1.1.7"></script>
+  <script src="js/api.js?v=1.1.7"></script>
+  <script src="js/audio_bridge.js?v=1.1.7"></script>
+  <script src="js/webrtc.js?v=1.1.7"></script>
+  <script src="js/login_fx.js?v=1.1.7"></script>
+  <script src="js/app.js?v=1.1.7"></script>
 </body>
 </html>

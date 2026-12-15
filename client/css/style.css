@@ -399,23 +399,105 @@ body {
 }
 
 .nav-logo-capsule {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: radial-gradient(circle, rgba(30, 41, 75, 0.8) 0%, rgba(15, 23, 42, 0.9) 100%);
-  border: 1px solid rgba(99, 102, 241, 0.35);
-  box-shadow: 0 0 12px rgba(99, 102, 241, 0.2);
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.22) 0%, rgba(15, 23, 42, 0) 72%);
   flex-shrink: 0;
-  transition: all 0.3s ease;
+  overflow: visible;
+  transition: transform 0.3s ease, filter 0.3s ease;
 }
 
 .nav-logo-capsule:hover {
-  border-color: var(--primary);
-  box-shadow: 0 0 16px rgba(99, 102, 241, 0.4);
-  transform: scale(1.06);
+  transform: scale(1.08);
+  filter: drop-shadow(0 0 10px rgba(168, 85, 247, 0.45));
+}
+
+.nav-orbit-rings {
+  position: absolute;
+  inset: -2px;
+  width: calc(100% + 4px);
+  height: calc(100% + 4px);
+  pointer-events: none;
+  overflow: visible;
+  z-index: 1;
+}
+
+.nav-emblem-svg {
+  position: relative;
+  z-index: 3;
+  width: 26px;
+  height: 26px;
+  filter: drop-shadow(0 2px 8px rgba(99, 102, 241, 0.5));
+}
+
+.nav-orbit-track {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.nav-orbit-track-1 {
+  transform: rotate(-24deg) scaleY(0.37);
+}
+
+.nav-orbit-track-2 {
+  transform: rotate(34deg) scaleY(0.35);
+}
+
+.nav-orbit-planet {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border-radius: 50%;
+  will-change: transform;
+}
+
+.nav-planet-blue {
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
+  background: radial-gradient(circle at 30% 30%, #93c5fd 0%, #2563eb 65%, #0f172a 100%);
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.85);
+  animation: navOrbitSpin1 9s linear infinite;
+}
+
+.nav-planet-purple {
+  width: 3.5px;
+  height: 3.5px;
+  margin: -1.75px 0 0 -1.75px;
+  background: radial-gradient(circle at 30% 30%, #f5d0fe 0%, #a855f7 70%, #1e1038 100%);
+  box-shadow: 0 0 5px rgba(217, 70, 239, 0.85);
+  animation: navOrbitSpin1 9s linear infinite;
+  animation-delay: -4.5s;
+}
+
+.nav-planet-cyan {
+  width: 3px;
+  height: 3px;
+  margin: -1.5px 0 0 -1.5px;
+  background: #e0f2fe;
+  box-shadow: 0 0 6px rgba(103, 232, 249, 0.95);
+  animation: navOrbitSpin2 7s linear infinite reverse;
+}
+
+@keyframes navOrbitSpin1 {
+  from { transform: rotate(0deg) translateX(19px) rotate(0deg) scaleY(2.7); }
+  to   { transform: rotate(360deg) translateX(19px) rotate(-360deg) scaleY(2.7); }
+}
+
+@keyframes navOrbitSpin2 {
+  from { transform: rotate(0deg) translateX(16.5px) rotate(0deg) scaleY(2.85); }
+  to   { transform: rotate(360deg) translateX(16.5px) rotate(-360deg) scaleY(2.85); }
+}
+
+.nav-logo-capsule:hover .nav-orbit-planet {
+  animation-duration: 3.2s;
 }
 
 .nav-logo-img {
@@ -3583,8 +3665,9 @@ body.no-screen-share .floating-dock-container {
   }
 
   .nav-logo-capsule {
-    width: 30px;
-    height: 30px;
+    width: 32px;
+    height: 32px;
+    transform: scale(0.85);
   }
 
   .room-indicator {
