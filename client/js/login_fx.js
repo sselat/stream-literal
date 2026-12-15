@@ -15,7 +15,6 @@
   }
 
   const ctx = canvas.getContext('2d');
-  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // 3 planetas/luas em 2 órbitas elípticas inclinadas com profundidade Z real (passam atrás e na frente da logo)
   const planets = [
@@ -93,9 +92,7 @@
 
   function renderPlanets(dt) {
     for (const p of planets) {
-      if (!reducedMotion) {
-        p.angle += p.speed * speedMultiplier * dt;
-      }
+      p.angle += p.speed * speedMultiplier * dt;
       const localX = Math.cos(p.angle) * p.rx;
       const localY = Math.sin(p.angle) * p.ry;
       const rad = (p.tiltDeg * Math.PI) / 180;
@@ -114,20 +111,16 @@
   function renderStars(now, dt) {
     ctx.clearRect(0, 0, width, height);
     const tSec = now / 1000;
-    const offsetX = reducedMotion ? 0 : -smoothX * 8;
-    const offsetY = reducedMotion ? 0 : -smoothY * 6;
+    const offsetX = -smoothX * 8;
+    const offsetY = -smoothY * 6;
 
     for (const s of stars) {
-      const alpha = reducedMotion
-        ? s.baseAlpha
-        : s.baseAlpha * (0.65 + 0.35 * Math.sin(tSec * s.twinkleSpeed + s.phase));
+      const alpha = s.baseAlpha * (0.65 + 0.35 * Math.sin(tSec * s.twinkleSpeed + s.phase));
       ctx.fillStyle = `hsla(${s.hue}, ${alpha.toFixed(3)})`;
       ctx.beginPath();
       ctx.arc(s.x * width + offsetX * s.r, s.y * height + offsetY * s.r, s.r, 0, Math.PI * 2);
       ctx.fill();
     }
-
-    if (reducedMotion) return;
 
     if (!shootingStar && now >= nextShootAt) {
       shootingStar = {
@@ -185,17 +178,14 @@
     speedMultiplier += (targetSpeedMultiplier - speedMultiplier) * Math.min(1, dt * 4);
     renderPlanets(dt);
 
-    if (!reducedMotion && nebulaLayer) {
+    if (nebulaLayer) {
       smoothX += (mouseX - smoothX) * Math.min(1, dt * 3);
       smoothY += (mouseY - smoothY) * Math.min(1, dt * 3);
       nebulaLayer.style.transform = `translate3d(${(-smoothX * 16).toFixed(1)}px, ${(-smoothY * 12).toFixed(1)}px, 0)`;
     }
 
     renderStars(now, dt);
-
-    if (!reducedMotion) {
-      rafId = requestAnimationFrame(tick);
-    }
+    rafId = requestAnimationFrame(tick);
   }
 
   function pause() {
@@ -203,7 +193,9 @@
       cancelAnimationFrame(rafId);
       rafId = null;
     }
-    loginContainer.classList.add('fx-paused');
+    if (!loginContainer.classList.contains('fx-paused')) {
+      loginContainer.classList.add('fx-paused');
+    }
   }
 
   function resume() {
@@ -211,13 +203,10 @@
       pause();
       return;
     }
-    loginContainer.classList.remove('fx-paused');
-    resizeCanvas();
-    if (reducedMotion) {
-      renderPlanets(0);
-      renderStars(performance.now(), 0);
-      return;
+    if (loginContainer.classList.contains('fx-paused')) {
+      loginContainer.classList.remove('fx-paused');
     }
+    resizeCanvas();
     if (rafId === null) {
       lastTime = performance.now();
       rafId = requestAnimationFrame(tick);
@@ -252,12 +241,12 @@
     else resume();
   });
 
-  // Observa automaticamente mudanças de display no #login-container (zero vazamento de CPU dentro da sala!)
+  // Observa APENAS 'style' (nunca 'class', evitando loop infinito de microtasks ao alternar fx-paused!)
   const observer = new MutationObserver(() => {
     if (isLoginVisible()) resume();
     else pause();
   });
-  observer.observe(loginContainer, { attributes: true, attributeFilter: ['style', 'class'] });
+  observer.observe(loginContainer, { attributes: true, attributeFilter: ['style'] });
 
   window.LoginFX = { pause, resume, setWarping };
 

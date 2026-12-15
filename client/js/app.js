@@ -1689,7 +1689,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // VERSÃO DO APP E NOTIFICAÇÃO DO ATUALIZADOR (TAURI)
   // ========================================================
   async function initAppVersion() {
-    let ver = 'v1.1.5';
+    let ver = 'v1.1.6';
     try {
       if (window.__TAURI__ && window.__TAURI__.core) {
         const nativeVer = await window.__TAURI__.core.invoke('get_app_version');
@@ -1756,7 +1756,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <div class="updater-toast-content">
           <span class="updater-icon-check">✅</span>
           <div class="updater-texts">
-            <div class="updater-title">Stream Literal atualizado (v${payload.version || '1.1.5'})</div>
+            <div class="updater-title">Stream Literal atualizado (v${payload.version || '1.1.6'})</div>
             <div class="updater-desc">Nenhuma atualização pendente no momento</div>
           </div>
         </div>

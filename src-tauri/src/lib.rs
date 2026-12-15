@@ -150,8 +150,8 @@ fn apply_pending_update(handle: tauri::AppHandle) -> Result<(), String> {
     install_pending_update(&handle).map(|_| ())
 }
 
-#[tauri::command]
-fn check_for_updates(handle: tauri::AppHandle, state: State<'_, AppState>) {
+fn run_update_check(handle: tauri::AppHandle) {
+    let state = handle.state::<AppState>();
     if state.update_check_started.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -303,6 +303,11 @@ fn check_for_updates(handle: tauri::AppHandle, state: State<'_, AppState>) {
     });
 }
 
+#[tauri::command]
+fn check_for_updates(handle: tauri::AppHandle) {
+    run_update_check(handle);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app_state = AppState {
@@ -322,6 +327,23 @@ pub fn run() {
         .manage(app_state)
         .plugin(tauri_plugin_log::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(|app| {
+            // Rede de segurança: se por qualquer motivo o frontend não chamar check_for_updates
+            // em até 8 segundos, o próprio backend dispara a verificação para garantir auto-recuperação.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+                let already_started = {
+                    let st = handle.state::<AppState>();
+                    st.update_check_started.load(Ordering::SeqCst)
+                };
+                if !already_started {
+                    log::warn!("Frontend não iniciou check_for_updates em 8s; acionando fallback automático.");
+                    run_update_check(handle);
+                }
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_audio_apps,
             get_pid_from_window,
